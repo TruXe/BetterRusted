@@ -10,11 +10,17 @@
 //     Infinite  stock never runs out (refilled after every trade)
 //     Orders[] (1-7): Give / GiveAmount = what the player pays, Receive / ReceiveAmount = what the player gets
 //   Spacing     metres between machines in a row
+//   AddToMachines[]: orders added to an existing Outpost vending machine, keeping its own offer and prices
+//     Target        "category:Electrical" = the machine selling most items of that category, or a prefab name part
+//     Orders[]      as above; added orders restock after every trade
+//     FallbackName  when the target already has 7 orders (the game maximum), a machine with this name and the orders is
+//                   placed next to it instead
 //
 // Admin (permission outpostshop.admin, or the server console):
 //   /outpostshop place <n>   puts machine n (1 = first) where you stand, facing you; saved across restarts and wipes
 //   /outpostshop reset <n>   back to the automatic spot next to its anchor
 //   outpostshop.respawn      rebuilds all machines
+//   outpostshop.list         lists the Outpost vending machines and what they sell
 #include "br_util.hpp"
 
 #include <cmath>
@@ -43,6 +49,10 @@ json DefaultConfig() {
                                                Order("leather", 50, "scrap", 5), Order("fat.animal", 50, "scrap", 5),
                                                Order("pumpkin", 10, "scrap", 5), Order("corn", 10, "scrap", 5),
                                                Order("potato", 10, "scrap", 5)})}}})},
+        {"AddToMachines",
+         json::array({{{"Target", "category:Electrical"},
+                       {"FallbackName", "Elektro"},
+                       {"Orders", json::array({Order("scrap", 6000, "electric.generator.small", 1)})}}})},
     };
 }
 
@@ -60,6 +70,7 @@ public:
         host.RegisterPermission("outpostshop.admin");
         host.Subscribe(br::Hook::ServerReady);
         host.RegisterCommand("outpostshop", true, [this](const br::CommandCall& call) { Command(call); }, "outpostshop.admin");
+        host.RegisterCommand("outpostshop.list", false, [this](const br::CommandCall& call) { call.Reply(List()); }, "outpostshop.admin");
         host.RegisterCommand("outpostshop.respawn", false, [this](const br::CommandCall& call) {
             call.Reply("Machines placed: " + std::to_string(Respawn()));
         }, "outpostshop.admin");
@@ -167,7 +178,107 @@ private:
             ++placed;
         }
         host_->Log(br::LogLevel::Info, "Outpost shop machines placed: " + std::to_string(placed));
+        ExtendMachines(outpostMachines);
         return placed;
+    }
+
+    // Vanilla NPC vending machines of the Outpost (map entities only).
+    static std::vector<json> VanillaMachines(const json& outpostEntities) {
+        std::vector<json> out;
+        for (const auto& e : outpostEntities) {
+            if (brutil::Get<uint64_t>(e, "owner", 0) == 0 &&
+                brutil::Get<std::string>(e, "prefab", "").find("/npcvendingmachines/npcvendingmachine_") != std::string::npos) {
+                out.push_back(e);
+            }
+        }
+        return out;
+    }
+
+    void ExtendMachines(const json& outpostEntities) {
+        const auto machines = VanillaMachines(outpostEntities);
+        for (const auto& add : cfg_.value("AddToMachines", json::array())) {
+            const auto target = brutil::Get<std::string>(add, "Target", "");
+            json orders = json::array();
+            for (const auto& o : add.value("Orders", json::array())) {
+                orders.push_back({{"sell", brutil::Get<std::string>(o, "Receive", "")},
+                                  {"sellAmount", brutil::Get<int>(o, "ReceiveAmount", 1)},
+                                  {"currency", brutil::Get<std::string>(o, "Give", "scrap")},
+                                  {"currencyAmount", brutil::Get<int>(o, "GiveAmount", 1)}});
+            }
+            if (orders.empty()) {
+                continue;
+            }
+            const json* best = nullptr;
+            int bestScore = 0;
+            for (const auto& m : machines) {
+                int score = 0;
+                if (target.rfind("category:", 0) == 0) {
+                    const auto category = target.substr(9);
+                    for (const auto& o : brutil::ParseOr(host_->VendingOrders(brutil::Get<uint64_t>(m, "id", 0)), json::array())) {
+                        score += brutil::Get<std::string>(o, "category", "") == category ? 1 : 0;
+                    }
+                } else if (!target.empty() && brutil::Get<std::string>(m, "prefab", "").find(target) != std::string::npos) {
+                    score = 1;
+                }
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = &m;
+                }
+            }
+            if (best == nullptr) {
+                host_->Log(br::LogLevel::Warning, "AddToMachines: no Outpost vending machine matches '" + target + "'");
+                continue;
+            }
+            const auto id = brutil::Get<uint64_t>(*best, "id", 0);
+            const auto prefab = brutil::Get<std::string>(*best, "prefab", "");
+            const int rc = host_->VendingAddOrders(id, json{{"orders", orders}}.dump());
+            if (rc == BR_OK) {
+                host_->Log(br::LogLevel::Info, "Added " + std::to_string(orders.size()) + " order(s) to " + prefab);
+                continue;
+            }
+            if (rc != BR_VENDING_FULL) {
+                host_->Log(br::LogLevel::Error, "Could not add orders to " + prefab + " (unknown item shortname?)");
+                continue;
+            }
+            // The target is full: stand a machine with these orders next to it.
+            const float yaw = brutil::Get<float>(*best, "rotY", 0), r = yaw * kPi / 180.0f;
+            const float slot = -spacing_;
+            const auto spawned = host_->SpawnEntity(prefab, brutil::Get<float>(*best, "x", 0) + std::cos(r) * slot, brutil::Get<float>(*best, "y", 0),
+                                                    brutil::Get<float>(*best, "z", 0) - std::sin(r) * slot, yaw);
+            if (!spawned) {
+                continue;
+            }
+            spawned_.push_back(*spawned);
+            const json spec = {{"name", brutil::Get<std::string>(add, "FallbackName", "Shop")}, {"infinite", true}, {"orders", orders}};
+            host_->VendingSetup(*spawned, spec.dump());
+            host_->Log(br::LogLevel::Info, prefab + " already has 7 orders; placed a separate machine next to it");
+        }
+    }
+
+    std::string List() const {
+        json outpost = json::array();
+        for (const auto& m : brutil::ParseOr(host_->Monuments(), json::array())) {
+            if (brutil::Get<std::string>(m, "name", "").find("/compound.prefab") != std::string::npos) {
+                outpost = brutil::ParseOr(host_->EntitiesInRadius(brutil::Get<float>(m, "x", 0), brutil::Get<float>(m, "y", 0),
+                                                                  brutil::Get<float>(m, "z", 0), 150.0f),
+                                          json::array());
+            }
+        }
+        std::string out;
+        for (const auto& e : outpost) {
+            const auto prefab = brutil::Get<std::string>(e, "prefab", "");
+            if (prefab.find("/npcvendingmachines/") == std::string::npos) {
+                continue;
+            }
+            out += prefab.substr(prefab.rfind('/') + 1) + ":";
+            for (const auto& o : brutil::ParseOr(host_->VendingOrders(brutil::Get<uint64_t>(e, "id", 0)), json::array())) {
+                out += " " + std::to_string(brutil::Get<int>(o, "sellAmount", 0)) + "x " + brutil::Get<std::string>(o, "sell", "") +
+                       (brutil::Get<bool>(o, "blueprint", false) ? " (BP)" : "") + " for " + std::to_string(brutil::Get<int>(o, "currencyAmount", 0)) +
+                       " " + brutil::Get<std::string>(o, "currency", "") + " [" + brutil::Get<std::string>(o, "category", "") + "];";
+            }
+            out += "\n";
+        }
+        return out.empty() ? "No Outpost vending machines found" : out;
     }
 
     bool PoseFor(int index, const json& machine, const json& outpostMachines, Pose& out) const {

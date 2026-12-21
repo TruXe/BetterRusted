@@ -142,7 +142,26 @@ namespace BetterRusted.Rust
                 ?? throw new ArgumentException("Prefab '" + prefab + "' is not an entity or does not exist");
             entity.EnableSaving(false);
             entity.Spawn();
+            // Sub-entities created during Spawn (e.g. a marketplace's terminals) must not be saved either, or they would load
+            // without their parent after a restart.
+            DisableSavingRecursive(entity);
             return entity.net?.ID.Value ?? 0;
+        }
+
+        private static void DisableSavingRecursive(BaseEntity entity)
+        {
+            entity.EnableSaving(false);
+            if (entity.children == null)
+            {
+                return;
+            }
+            foreach (var child in entity.children)
+            {
+                if (child != null)
+                {
+                    DisableSavingRecursive(child);
+                }
+            }
         }
 
         /// <inheritdoc />
@@ -262,6 +281,145 @@ namespace BetterRusted.Rust
             }
             vm.UpdateMapMarker();
             vm.SendNetworkUpdate();
+        }
+
+        /// <inheritdoc />
+        public IReadOnlyList<BRVendingOrderInfo> GetVendingOrders(ulong netId)
+        {
+            MainThread.Assert("GetVendingOrders");
+            var vm = Find(netId) as NPCVendingMachine ?? throw new ArgumentException("Entity " + netId + " is not an NPC vending machine");
+            var list = new List<BRVendingOrderInfo>();
+            var orders = vm.vendingOrders?.orders;
+            if (orders == null)
+            {
+                return list;
+            }
+            foreach (var e in orders)
+            {
+                if (e?.sellItem == null || e.currencyItem == null)
+                {
+                    continue;
+                }
+                list.Add(new BRVendingOrderInfo
+                {
+                    Order = new BRVendingOrder
+                    {
+                        SellItem = e.sellItem.shortname,
+                        SellAmount = e.sellItemAmount,
+                        CurrencyItem = e.currencyItem.shortname,
+                        CurrencyAmount = e.currencyAmount
+                    },
+                    SellCategory = e.sellItem.category.ToString(),
+                    SellsBlueprint = e.sellItemAsBP
+                });
+            }
+            return list;
+        }
+
+        /// <inheritdoc />
+        public bool AddVendingOrders(ulong netId, IReadOnlyList<BRVendingOrder> orders)
+        {
+            MainThread.Assert("AddVendingOrders");
+            var vm = Find(netId) as NPCVendingMachine ?? throw new ArgumentException("Entity " + netId + " is not an NPC vending machine");
+            var current = vm.vendingOrders?.orders ?? Array.Empty<NPCVendingOrder.Entry>();
+            var added = new List<NPCVendingOrder.Entry>();
+            foreach (var o in orders)
+            {
+                var sell = ItemManager.FindItemDefinition(o.SellItem) ?? throw new ArgumentException("Unknown item '" + o.SellItem + "'");
+                var currency = ItemManager.FindItemDefinition(o.CurrencyItem) ?? throw new ArgumentException("Unknown item '" + o.CurrencyItem + "'");
+                if (o.SellAmount < 1 || o.CurrencyAmount < 1)
+                {
+                    throw new ArgumentException("Order amounts must be at least 1");
+                }
+                var exists = false;
+                foreach (var e in current)
+                {
+                    if (e != null && e.sellItem == sell && e.currencyItem == currency && e.sellItemAmount == o.SellAmount && !e.sellItemAsBP)
+                    {
+                        exists = true;
+                        break;
+                    }
+                }
+                if (exists)
+                {
+                    continue;
+                }
+                added.Add(new NPCVendingOrder.Entry
+                {
+                    sellItem = sell,
+                    sellItemAmount = o.SellAmount,
+                    currencyItem = currency,
+                    currencyAmount = o.CurrencyAmount,
+                    maxStock = Math.Max(1, Math.Min(10, 100000 / Math.Max(1, o.SellAmount))),
+                    refillAmount = 10,
+                    refillDelay = 0f
+                });
+            }
+            if (added.Count == 0)
+            {
+                return true;
+            }
+            if (current.Length + added.Count > 7)
+            {
+                return false;
+            }
+            var clone = UnityEngine.ScriptableObject.CreateInstance<NPCVendingOrder>();
+            var all = new NPCVendingOrder.Entry[current.Length + added.Count];
+            current.CopyTo(all, 0);
+            added.CopyTo(all, current.Length);
+            clone.orders = all;
+            vm.alternativeVendingOrders = null;
+            vm.vendingOrders = clone;
+            vm.InstallFromVendingOrders();
+            InfiniteVending.RemoveWhere(m => m == null || m.IsDestroyed);
+            InfiniteVending.Add(vm);
+            vm.SendNetworkUpdate();
+            return true;
+        }
+
+        private static readonly Dictionary<string, int> OriginalStacks = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        /// <inheritdoc />
+        public IReadOnlyList<BRItemDefinitionInfo> Items()
+        {
+            MainThread.Assert("Items");
+            var list = new List<BRItemDefinitionInfo>();
+            if (ItemManager.itemList == null)
+            {
+                return list;
+            }
+            foreach (var def in ItemManager.itemList)
+            {
+                if (def == null)
+                {
+                    continue;
+                }
+                list.Add(new BRItemDefinitionInfo
+                {
+                    Shortname = def.shortname,
+                    Name = def.displayName?.english ?? string.Empty,
+                    Category = def.category.ToString(),
+                    Stack = def.stackable,
+                    OriginalStack = OriginalStacks.TryGetValue(def.shortname, out var o) ? o : def.stackable
+                });
+            }
+            return list;
+        }
+
+        /// <inheritdoc />
+        public void SetItemStack(string shortname, int size)
+        {
+            MainThread.Assert("SetItemStack");
+            var def = ItemManager.FindItemDefinition(shortname) ?? throw new ArgumentException("Unknown item '" + shortname + "'");
+            if (size < 1 || size > 1000000)
+            {
+                throw new ArgumentException("Stack size must be 1 to 1000000");
+            }
+            if (!OriginalStacks.ContainsKey(def.shortname))
+            {
+                OriginalStacks[def.shortname] = def.stackable;
+            }
+            def.stackable = size;
         }
 
         /// <inheritdoc />

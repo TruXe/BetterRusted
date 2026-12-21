@@ -21,7 +21,7 @@
  * Revisions (BR_API_VERSION stays 1; members are only appended, so check struct_size before using newer ones):
  *  - 1.0: br_hook_args 104 bytes, br_host_api 104 bytes.
  *  - 1.1: hooks 12-16; br_hook_args gains amount/kind (120 bytes); br_host_api gains hook outputs, config, groups,
- *         items, CUI, containers, entities, monuments, player state, terrain height, entity search and vending setup (240 bytes). BR_HOST_API_SIZE_1_1 tells them apart.
+ *         items, CUI, containers, entities, monuments, player state, terrain height, entity search, vending and item stacks (272 bytes). BR_HOST_API_SIZE_1_1 tells them apart.
  */
 #ifndef BETTERRUSTED_API_H
 #define BETTERRUSTED_API_H
@@ -114,6 +114,7 @@ typedef enum br_item_container {
 /* Non-negative results of give_item and container_add besides BR_OK. */
 #define BR_ITEM_DROPPED 1            /* give_item: inventory full, item dropped at the player's feet */
 #define BR_CONTAINER_FULL 1          /* container_add: nothing added */
+#define BR_VENDING_FULL 1            /* vending_add_orders: the machine would exceed 7 orders, nothing changed */
 
 typedef enum br_hook_result {
     BR_HOOK_CONTINUE = 0,
@@ -277,10 +278,25 @@ typedef struct br_host_api {
        JSON {"name","infinite": true,"orders":[{"sell","sellAmount","currency","currencyAmount"}]} with 1-7 orders. Prices are
        fixed (no dynamic pricing); "infinite" refills the stock after every trade. Paid currency items are destroyed. */
     int32_t (BR_CALL* vending_setup)(br_plugin_handle self, uint64_t net_id, const char* json, size_t len);
+
+    /* Orders of an NPC vending machine: JSON array of {"sell","sellAmount","currency","currencyAmount","category" (of the sold
+       item),"blueprint"}. */
+    int32_t (BR_CALL* vending_orders)(br_plugin_handle self, uint64_t net_id, br_buffer* out);
+
+    /* Appends orders ({"orders":[...]} as in vending_setup) to an NPC vending machine, keeping its own orders and pricing;
+       orders it already has are skipped and added ones are restocked after every trade. Returns BR_OK or BR_VENDING_FULL
+       (nothing changed) when it would exceed 7 orders. */
+    int32_t (BR_CALL* vending_add_orders)(br_plugin_handle self, uint64_t net_id, const char* json, size_t len);
+
+    /* Every item definition: JSON array of {"item","name","category","stack","originalStack"}; empty before items loaded. */
+    int32_t (BR_CALL* items)(br_plugin_handle self, br_buffer* out);
+
+    /* Sets an item's stack size (1-1000000). "originalStack" in items keeps the game's value, so scaling is never compounded. */
+    int32_t (BR_CALL* item_set_stack)(br_plugin_handle self, const char* shortname, size_t len, int32_t size);
 } br_host_api;
 
 #define BR_HOST_API_SIZE_1_0 (offsetof(br_host_api, free_buffer) + sizeof(void*))
-#define BR_HOST_API_SIZE_1_1 (offsetof(br_host_api, vending_setup) + sizeof(void*))
+#define BR_HOST_API_SIZE_1_1 (offsetof(br_host_api, item_set_stack) + sizeof(void*))
 
 /* Static plugin metadata returned by br_plugin_info. */
 typedef struct br_plugin_meta {

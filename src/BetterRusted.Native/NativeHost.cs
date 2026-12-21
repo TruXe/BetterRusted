@@ -56,6 +56,10 @@ namespace BetterRusted.Native
         private static readonly Interop.TerrainHeightFn TerrainHeightDelegate = TerrainHeight;
         private static readonly Interop.EntitiesInRadiusFn EntitiesInRadiusDelegate = EntitiesInRadius;
         private static readonly Interop.IdStringFn VendingSetupDelegate = VendingSetup;
+        private static readonly Interop.IdOutFn VendingOrdersDelegate = VendingOrders;
+        private static readonly Interop.IdStringFn VendingAddOrdersDelegate = VendingAddOrders;
+        private static readonly Interop.OutFn ItemsDelegate = Items;
+        private static readonly Interop.ItemSetStackFn ItemSetStackDelegate = ItemSetStack;
 
         /// <summary>Outputs a plugin may set while one hook call is dispatched to it.</summary>
         internal sealed class HookOutputs
@@ -117,7 +121,11 @@ namespace BetterRusted.Native
                     PlayerState = Marshal.GetFunctionPointerForDelegate(PlayerStateDelegate),
                     TerrainHeight = Marshal.GetFunctionPointerForDelegate(TerrainHeightDelegate),
                     EntitiesInRadius = Marshal.GetFunctionPointerForDelegate(EntitiesInRadiusDelegate),
-                    VendingSetup = Marshal.GetFunctionPointerForDelegate(VendingSetupDelegate)
+                    VendingSetup = Marshal.GetFunctionPointerForDelegate(VendingSetupDelegate),
+                    VendingOrders = Marshal.GetFunctionPointerForDelegate(VendingOrdersDelegate),
+                    VendingAddOrders = Marshal.GetFunctionPointerForDelegate(VendingAddOrdersDelegate),
+                    Items = Marshal.GetFunctionPointerForDelegate(ItemsDelegate),
+                    ItemSetStack = Marshal.GetFunctionPointerForDelegate(ItemSetStackDelegate)
                 };
                 var mem = Marshal.AllocHGlobal(Marshal.SizeOf<Interop.BrHostApi>());
                 Marshal.StructureToPtr(api, mem, false);
@@ -993,6 +1001,132 @@ namespace BetterRusted.Native
                 WriteBuffer(outBuffer, BRJson.Serialize(list));
                 return Interop.Ok;
             });
+        }
+
+        private static int VendingOrders(ulong self, ulong netId, IntPtr outBuffer)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (outBuffer == IntPtr.Zero)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "vending_orders", w =>
+            {
+                var list = new List<object?>();
+                foreach (var o in w.GetVendingOrders(netId))
+                {
+                    list.Add(new JsonObject
+                    {
+                        ["sell"] = o.Order.SellItem,
+                        ["sellAmount"] = o.Order.SellAmount,
+                        ["currency"] = o.Order.CurrencyItem,
+                        ["currencyAmount"] = o.Order.CurrencyAmount,
+                        ["category"] = o.SellCategory,
+                        ["blueprint"] = o.SellsBlueprint
+                    });
+                }
+                WriteBuffer(outBuffer, BRJson.Serialize(list));
+                return Interop.Ok;
+            });
+        }
+
+        private static int VendingAddOrders(ulong self, ulong netId, IntPtr json, UIntPtr len)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (!TryParseOrders(p, json, len, out var spec, out var orders))
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "vending_add_orders", w => w.AddVendingOrders(netId, orders) ? Interop.Ok : 1);
+        }
+
+        private static int Items(ulong self, IntPtr outBuffer)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (outBuffer == IntPtr.Zero)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "items", w =>
+            {
+                var list = new List<object?>();
+                foreach (var i in w.Items())
+                {
+                    list.Add(new JsonObject
+                    {
+                        ["item"] = i.Shortname,
+                        ["name"] = i.Name,
+                        ["category"] = i.Category,
+                        ["stack"] = i.Stack,
+                        ["originalStack"] = i.OriginalStack
+                    });
+                }
+                WriteBuffer(outBuffer, BRJson.Serialize(list));
+                return Interop.Ok;
+            });
+        }
+
+        private static int ItemSetStack(ulong self, IntPtr shortname, UIntPtr len, int size)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (!Interop.TryReadString(shortname, len, 64, out var item) || item.Length == 0 || size < 1 || size > 1000000)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "item_set_stack", w =>
+            {
+                w.SetItemStack(item, size);
+                return Interop.Ok;
+            });
+        }
+
+        /// <summary>Parses {"orders":[{"sell","sellAmount","currency","currencyAmount"}], ...}.</summary>
+        private static bool TryParseOrders(NativePlugin p, IntPtr json, UIntPtr len, out JsonObject spec, out List<BRVendingOrder> orders)
+        {
+            spec = new JsonObject();
+            orders = new List<BRVendingOrder>();
+            if (!Interop.TryReadString(json, len, 65536, out var text) || text.Length == 0)
+            {
+                return false;
+            }
+            try
+            {
+                spec = BRJson.ParseObject(text);
+            }
+            catch (JsonParseException ex)
+            {
+                BRLog.Warning(p.Info.Name, "vending orders: invalid JSON: " + ex.Message);
+                return false;
+            }
+            if (spec["orders"] is List<object?> list)
+            {
+                foreach (var o in list)
+                {
+                    if (o is JsonObject j)
+                    {
+                        orders.Add(new BRVendingOrder
+                        {
+                            SellItem = j.GetString("sell") ?? string.Empty,
+                            SellAmount = j.GetInt("sellAmount", 1),
+                            CurrencyItem = j.GetString("currency") ?? string.Empty,
+                            CurrencyAmount = j.GetInt("currencyAmount", 1)
+                        });
+                    }
+                }
+            }
+            return true;
         }
 
         private static int VendingSetup(ulong self, ulong netId, IntPtr json, UIntPtr len)

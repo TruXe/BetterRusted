@@ -14,9 +14,12 @@
 //   HeliVendors.Offsets    { "<monument substring>": [x, z, yaw] } fixed pad position relative to the monument (its
 //                          rotation applied); without one, the flattest dry spot 35-70 m from the monument is chosen
 //   HeliVendors.VendorDistance  metres from the pad to the vendor NPC (must stay under 40)
+//   DeliveryPosts.Enabled      add Drone Marketplaces (delivery posts with 4 terminals) next to monuments
+//   DeliveryPosts.Monuments    monument prefab substrings that get one, e.g. "stables_a" (Ranch), "stables_b" (Large Barn)
+//   DeliveryPosts.Offsets      like HeliVendors.Offsets; otherwise a flat spot away from the heli pad is chosen
 //
 // Console: bettermap.monuments  lists the map's monuments with positions (to set Offsets).
-//          bettermap.respawn    removes and re-creates the heli vendors.
+//          bettermap.respawn    removes and re-creates the heli vendors and delivery posts.
 #include "br_util.hpp"
 
 #include <cmath>
@@ -29,6 +32,17 @@ namespace {
 constexpr float kPi = 3.14159265358979f;
 const char* kSpawnerPrefab = "assets/prefabs/npc/bandit/airwolfspawner.prefab";
 const char* kVendorPrefab = "assets/prefabs/npc/bandit/shopkeepers/bandit_conversationalist.prefab";
+const char* kMarketplacePrefab = "assets/prefabs/misc/marketplace/marketplace.prefab";
+
+std::vector<std::string> Strings(const json& arr) {
+    std::vector<std::string> out;
+    for (const auto& v : arr) {
+        if (v.is_string() && !v.get<std::string>().empty()) {
+            out.push_back(v.get<std::string>());
+        }
+    }
+    return out;
+}
 
 struct Point {
     float x = 0, y = 0, z = 0, yaw = 0;
@@ -47,6 +61,7 @@ public:
               {"Monuments", json::array({"stables_a"})},
               {"Offsets", json::object()},
               {"VendorDistance", 14.0}}},
+            {"DeliveryPosts", {{"Enabled", true}, {"Monuments", json::array({"stables_a", "stables_b"})}, {"Offsets", json::object()}}},
         };
         const json cfg = brutil::LoadConfig(host, defaults);
         for (const auto& r : cfg.value("RemoveMonuments", json::array())) {
@@ -63,6 +78,10 @@ public:
             }
         }
         offsets_ = heli.value("Offsets", json::object());
+        const json delivery = cfg.value("DeliveryPosts", json::object());
+        deliveryEnabled_ = brutil::Get<bool>(delivery, "Enabled", true);
+        deliveryMonuments_ = Strings(delivery.value("Monuments", json::array()));
+        deliveryOffsets_ = delivery.value("Offsets", json::object());
         vendorDistance_ = std::min(35.0f, std::max(6.0f, brutil::Get<float>(heli, "VendorDistance", 14.0f)));
 
         host.Subscribe(br::Hook::WorldGenMonument);
@@ -84,11 +103,13 @@ public:
         });
         host.RegisterCommand("bettermap.respawn", false, [this](const br::CommandCall& call) {
             Despawn();
-            call.Reply("Heli vendors placed: " + std::to_string(SpawnVendors()));
+            const int heli = SpawnVendors();
+            call.Reply("Heli vendors placed: " + std::to_string(heli) + ", delivery posts placed: " + std::to_string(SpawnDeliveryPosts()));
         });
         // After a plugin reload the server is already running: place vendors now.
         if (host.Monuments() && !brutil::ParseOr(host.Monuments(), json::array()).empty()) {
             SpawnVendors();
+            SpawnDeliveryPosts();
         }
         return true;
     }
@@ -118,11 +139,57 @@ public:
             CleanupRemoved();
         } else if (args.Id() == br::Hook::ServerReady && spawned_.empty()) {
             SpawnVendors();
+            SpawnDeliveryPosts();
         }
         return br::HookResult::Continue;
     }
 
 private:
+    static std::string MatchOf(const std::string& name, const std::vector<std::string>& patterns) {
+        for (const auto& h : patterns) {
+            if (name.find(h) != std::string::npos) {
+                return h;
+            }
+        }
+        return {};
+    }
+
+    int SpawnDeliveryPosts() {
+        if (!deliveryEnabled_ || host_ == nullptr) {
+            return 0;
+        }
+        int placed = 0;
+        for (const auto& m : brutil::ParseOr(host_->Monuments(), json::array())) {
+            const auto name = brutil::Get<std::string>(m, "name", "");
+            const auto match = MatchOf(name, deliveryMonuments_);
+            if (match.empty()) {
+                continue;
+            }
+            const Point mon{brutil::Get<float>(m, "x", 0), brutil::Get<float>(m, "y", 0), brutil::Get<float>(m, "z", 0),
+                            brutil::Get<float>(m, "rotY", 0)};
+            Point spot;
+            if (!FindSpot(mon, deliveryOffsets_, match, spot)) {
+                host_->Log(br::LogLevel::Warning, "No flat spot for a delivery post near " + name + "; set DeliveryPosts.Offsets for it");
+                continue;
+            }
+            if (!deliveryOffsets_.contains(match)) {
+                spot.yaw = std::atan2(mon.x - spot.x, mon.z - spot.z) * 180.0f / kPi;  // face the monument
+            }
+            const auto id = host_->SpawnEntity(kMarketplacePrefab, spot.x, spot.y, spot.z, spot.yaw);
+            if (!id) {
+                host_->Log(br::LogLevel::Error, "Could not spawn " + std::string(kMarketplacePrefab));
+                continue;
+            }
+            spawned_.push_back(*id);
+            occupied_.push_back(spot);
+            char buf[160];
+            std::snprintf(buf, sizeof(buf), "Delivery post placed at %.0f %.0f %.0f near ", spot.x, spot.y, spot.z);
+            host_->Log(br::LogLevel::Info, buf + name);
+            ++placed;
+        }
+        return placed;
+    }
+
     int SpawnVendors() {
         if (!heliEnabled_ || host_ == nullptr) {
             return 0;
@@ -144,7 +211,7 @@ private:
             const Point mon{brutil::Get<float>(m, "x", 0), brutil::Get<float>(m, "y", 0), brutil::Get<float>(m, "z", 0),
                             brutil::Get<float>(m, "rotY", 0)};
             Point pad;
-            if (!PadPosition(mon, match, pad)) {
+            if (!FindSpot(mon, offsets_, match, pad)) {
                 host_->Log(br::LogLevel::Warning, "No flat spot for a heli pad near " + name + "; set HeliVendors.Offsets for it");
                 continue;
             }
@@ -154,6 +221,7 @@ private:
                 continue;
             }
             spawned_.push_back(*spawner);
+            occupied_.push_back(pad);
             // Vendor stands between the pad and the monument, facing the pad.
             const float dx = mon.x - pad.x, dz = mon.z - pad.z;
             const float len = std::max(0.001f, std::sqrt(dx * dx + dz * dz));
@@ -163,6 +231,7 @@ private:
             if (const auto vendor = host_->SpawnEntity(kVendorPrefab, vx, vy, vz, facing)) {
                 spawned_.push_back(*vendor);
             }
+            occupied_.push_back(Point{vx, vy, vz, facing});
             char buf[160];
             std::snprintf(buf, sizeof(buf), "Heli vendor placed at %.0f %.0f %.0f near ", pad.x, pad.y, pad.z);
             host_->Log(br::LogLevel::Info, buf + name);
@@ -206,12 +275,15 @@ private:
             host_->KillEntity(*it);
         }
         spawned_.clear();
+        occupied_.clear();
     }
 
-    bool PadPosition(const Point& mon, const std::string& match, Point& out) const {
+    // A spot near a monument: a fixed offset from config, or the flattest dry spot on rings 35-70 m out that keeps 28 m away
+    // from everything already placed.
+    bool FindSpot(const Point& mon, const json& offsets, const std::string& match, Point& out) const {
         const float yawRad = mon.yaw * kPi / 180.0f;
-        if (offsets_.contains(match) && offsets_[match].is_array() && offsets_[match].size() >= 2) {
-            const auto& o = offsets_[match];
+        if (offsets.contains(match) && offsets[match].is_array() && offsets[match].size() >= 2) {
+            const auto& o = offsets[match];
             const float lx = o[0].get<float>(), lz = o[1].get<float>();
             // Rotate the local offset by the monument's yaw (Unity: x right, z forward, yaw clockwise from above).
             out.x = mon.x + lx * std::cos(yawRad) + lz * std::sin(yawRad);
@@ -226,6 +298,16 @@ private:
             for (int step = 0; step < 24; ++step) {
                 const float a = step * (2.0f * kPi / 24.0f);
                 const float x = mon.x + std::sin(a) * radius, z = mon.z + std::cos(a) * radius;
+                bool clear = true;
+                for (const auto& o : occupied_) {
+                    if ((o.x - x) * (o.x - x) + (o.z - z) * (o.z - z) < 28.0f * 28.0f) {
+                        clear = false;
+                        break;
+                    }
+                }
+                if (!clear) {
+                    continue;
+                }
                 const auto center = host_->TerrainHeight(x, z);
                 if (!center || *center < 2.0f) {
                     continue;
@@ -261,6 +343,10 @@ private:
     bool heliEnabled_ = true;
     float vendorDistance_ = 14.0f;
     std::vector<uint64_t> spawned_;
+    std::vector<Point> occupied_;
+    bool deliveryEnabled_ = true;
+    std::vector<std::string> deliveryMonuments_;
+    json deliveryOffsets_ = json::object();
 };
 
-BR_PLUGIN(BetterMap, "BetterMap", "1.0.0", "BetterRusted", "Removes Bandit Camp and adds heli vendors at ranches")
+BR_PLUGIN(BetterMap, "BetterMap", "1.0.0", "BetterRusted", "Removes Bandit Camp; heli vendors and delivery posts at ranches")

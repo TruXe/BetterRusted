@@ -101,6 +101,10 @@ namespace BetterRusted.Native
             public IntPtr TerrainHeight;
             public IntPtr EntitiesInRadius;
             public IntPtr VendingSetup;
+            public IntPtr VendingOrders;
+            public IntPtr VendingAddOrders;
+            public IntPtr Items;
+            public IntPtr ItemSetStack;
         }
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -189,6 +193,9 @@ namespace BetterRusted.Native
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int TerrainHeightFn(ulong self, float x, float z, IntPtr outY);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int ItemSetStackFn(ulong self, IntPtr shortname, UIntPtr len, int size);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int EntitiesInRadiusFn(ulong self, float x, float y, float z, float radius, IntPtr outBuffer);

@@ -99,6 +99,38 @@ namespace BetterRusted.Game
         public int CurrencyAmount { get; set; } = 1;
     }
 
+    /// <summary>An order of an existing NPC vending machine.</summary>
+    public sealed class BRVendingOrderInfo
+    {
+        /// <summary>The trade.</summary>
+        public BRVendingOrder Order { get; set; } = new BRVendingOrder();
+
+        /// <summary>Category of the sold item (Electrical, Weapon, ...).</summary>
+        public string SellCategory { get; set; } = string.Empty;
+
+        /// <summary>True when the machine sells a blueprint of the item.</summary>
+        public bool SellsBlueprint { get; set; }
+    }
+
+    /// <summary>An item definition.</summary>
+    public sealed class BRItemDefinitionInfo
+    {
+        /// <summary>Shortname.</summary>
+        public string Shortname { get; set; } = string.Empty;
+
+        /// <summary>English display name.</summary>
+        public string Name { get; set; } = string.Empty;
+
+        /// <summary>Category.</summary>
+        public string Category { get; set; } = string.Empty;
+
+        /// <summary>Current stack size.</summary>
+        public int Stack { get; set; }
+
+        /// <summary>Stack size the game shipped with, before any <see cref="IGameWorld.SetItemStack"/>.</summary>
+        public int OriginalStack { get; set; }
+    }
+
     /// <summary>A player's live state.</summary>
     public sealed class BRPlayerState
     {
@@ -166,6 +198,22 @@ namespace BetterRusted.Game
         /// at fixed prices. With <paramref name="infinite"/> the stock is refilled after every trade, so it never runs out.
         /// </summary>
         void SetupVendingMachine(ulong netId, string name, IReadOnlyList<BRVendingOrder> orders, bool infinite);
+
+        /// <summary>Orders of an NPC vending machine as configured by the game (or by <see cref="SetupVendingMachine"/>).</summary>
+        IReadOnlyList<BRVendingOrderInfo> GetVendingOrders(ulong netId);
+
+        /// <summary>
+        /// Appends orders to an NPC vending machine, keeping its own orders, prices and dynamic pricing. Orders it already has are
+        /// skipped. Returns false (nothing changed) when the machine would exceed 7 orders, above which the game picks orders at
+        /// random. Added orders are restocked right after every trade.
+        /// </summary>
+        bool AddVendingOrders(ulong netId, IReadOnlyList<BRVendingOrder> orders);
+
+        /// <summary>Every item definition; empty before the game loaded its items.</summary>
+        IReadOnlyList<BRItemDefinitionInfo> Items();
+
+        /// <summary>Sets an item's stack size (1 to 1,000,000). The original size is remembered and reported by <see cref="Items"/>.</summary>
+        void SetItemStack(string shortname, int size);
 
         /// <summary>Networked entities within <paramref name="radius"/> metres of a point; real players excluded, NPCs included.</summary>
         IReadOnlyList<BREntityInfo> FindEntities(float x, float y, float z, float radius);

@@ -284,6 +284,26 @@ public:
         return Has(offsetof(br_host_api, vending_setup)) && api_->vending_setup(self_, netId, json.data(), json.size()) == BR_OK;
     }
 
+    // JSON array of {"sell","sellAmount","currency","currencyAmount","category","blueprint"}.
+    std::optional<std::string> VendingOrders(uint64_t netId) const {
+        return Out(offsetof(br_host_api, vending_orders), [&](br_buffer* out) { return api_->vending_orders(self_, netId, out); });
+    }
+
+    // BR_OK, BR_VENDING_FULL, or a negative error.
+    int32_t VendingAddOrders(uint64_t netId, std::string_view json) const noexcept {
+        return Has(offsetof(br_host_api, vending_add_orders)) ? api_->vending_add_orders(self_, netId, json.data(), json.size())
+                                                              : BR_ERR_UNAVAILABLE;
+    }
+
+    // JSON array of {"item","name","category","stack","originalStack"}.
+    std::optional<std::string> Items() const {
+        return Out(offsetof(br_host_api, items), [&](br_buffer* out) { return api_->items(self_, out); });
+    }
+
+    bool SetItemStack(std::string_view shortname, int32_t size) const noexcept {
+        return Has(offsetof(br_host_api, item_set_stack)) && api_->item_set_stack(self_, shortname.data(), shortname.size(), size) == BR_OK;
+    }
+
 private:
     // True when the host table has the member at this offset (ABI 1.1 members are absent on 1.0 hosts).
     bool Has(size_t offset) const noexcept { return api_ != nullptr && api_->struct_size >= offset + sizeof(void*); }

@@ -12,7 +12,7 @@ public class NativeAbiTests
     {
         Assume.That(IntPtr.Size, Is.EqualTo(8), "layout is specified for 64-bit hosts");
         Assert.That(Marshal.SizeOf<Interop.BrHookArgs>(), Is.EqualTo(120));
-        Assert.That(Marshal.SizeOf<Interop.BrHostApi>(), Is.EqualTo(240));
+        Assert.That(Marshal.SizeOf<Interop.BrHostApi>(), Is.EqualTo(272));
         Assert.That(Marshal.SizeOf<Interop.BrPluginMeta>(), Is.EqualTo(40));
         Assert.That(Marshal.SizeOf<Interop.BrString>(), Is.EqualTo(16));
     }
@@ -33,5 +33,6 @@ public class NativeAbiTests
         Assert.That(Marshal.OffsetOf<Interop.BrHostApi>("TerrainHeight").ToInt32(), Is.EqualTo(216));
         Assert.That(Marshal.OffsetOf<Interop.BrHostApi>("EntitiesInRadius").ToInt32(), Is.EqualTo(224));
         Assert.That(Marshal.OffsetOf<Interop.BrHostApi>("VendingSetup").ToInt32(), Is.EqualTo(232));
+        Assert.That(Marshal.OffsetOf<Interop.BrHostApi>("ItemSetStack").ToInt32(), Is.EqualTo(264));
     }
 }

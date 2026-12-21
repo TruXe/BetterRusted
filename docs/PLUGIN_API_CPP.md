@@ -4,7 +4,7 @@ Native plugins are shared libraries (`.dll` on Windows, `.so` on Linux) in `bett
 
 ABI version: `BR_API_VERSION 1`. The host refuses a plugin whose `br_plugin_meta.api_version` differs from its own.
 
-Revision 1.1 appends members to `br_hook_args` (120 bytes) and `br_host_api` (240 bytes, `BR_HOST_API_SIZE_1_1`) without moving any 1.0 member, so 1.0 plugins keep working on a 1.1 host. A plugin built with the 1.1 SDK refuses to load on a 1.0 host (`br_plugin_init` returns -1). Ready-made plugins using 1.1 are in `native/plugins/` (see its README).
+Revision 1.1 appends members to `br_hook_args` (120 bytes) and `br_host_api` (272 bytes, `BR_HOST_API_SIZE_1_1`) without moving any 1.0 member, so 1.0 plugins keep working on a 1.1 host. A plugin built with the 1.1 SDK refuses to load on a 1.0 host (`br_plugin_init` returns -1). Ready-made plugins using 1.1 are in `native/plugins/` (see its README).
 
 ## Rules
 
@@ -82,6 +82,10 @@ Functions that fill a `br_buffer` return JSON. Game functions return `BR_ERR_UNA
 | `kill_entity(self, net_id)` | Destroys an entity. |
 | `monuments(self, out)` | `[{"name" (prefab path),"display","x","y","z","rotY"}]`, after the world loaded. |
 | `player_state(self, steam_id, out)` | `{"x","y","z","alive","authLevel","yaw"}` of a connected player. |
+| `vending_orders(self, net_id, out)` | `[{"sell","sellAmount","currency","currencyAmount","category","blueprint"}]` of an NPC vending machine. |
+| `vending_add_orders(self, net_id, json, len)` | Appends orders to an NPC vending machine keeping its own; `BR_VENDING_FULL` (1) when it would exceed 7. Added orders restock after every trade. |
+| `items(self, out)` | `[{"item","name","category","stack","originalStack"}]` of every item definition. |
+| `item_set_stack(self, item, len, size)` | Sets a stack size (1-1000000); the game's original stays in `originalStack`. |
 | `vending_setup(self, net_id, json, len)` | Sets 1-7 fixed-price trades on an NPC vending machine (`{"name","infinite","orders":[{"sell","sellAmount","currency","currencyAmount"}]}`); `infinite` refills the stock after every trade. |
 | `terrain_height(self, x, z, out_y)` | Terrain height; sea level is 0. |
 | `entities_in_radius(self, x, y, z, radius, out)` | `[{"id","prefab","owner","x","y","z","rotY"}]` of networked entities (real players excluded, NPCs included) within `radius` (at most 2000) metres; `owner` is 0 for map entities. |
@@ -127,7 +131,7 @@ Unused fields of `br_hook_args` are zero or empty. `struct_size` is the size the
 
 `BR_HOOK_CANCEL` on a non-cancellable hook is ignored. Native and C# subscribers share one priority order per hook. The game-side sources of these hooks are UNVERIFIED Harmony patches (ARCHITECTURE.md section 9).
 
-Struct layout on 64-bit targets, checked by the test suite against the managed mirror: `br_hook_args` 120 bytes (`text` at 32, `entity_prefab` at 72, `x` at 88, `amount` at 104), `br_host_api` 240 bytes (`free_buffer` at 96, the 1.1 members from 104), `br_plugin_meta` 40 bytes.
+Struct layout on 64-bit targets, checked by the test suite against the managed mirror: `br_hook_args` 120 bytes (`text` at 32, `entity_prefab` at 72, `x` at 88, `amount` at 104), `br_host_api` 272 bytes (`free_buffer` at 96, the 1.1 members from 104), `br_plugin_meta` 40 bytes.
 
 Chat formatting: when a PLAYER_CHAT_FORMAT subscriber changes anything, the framework sends the Global or Team message itself (same sanitizing, rate limit and `chat.add2` format as the game); other channels are left to the game. Gather scaling happens before the game splits items into stacks.
 
