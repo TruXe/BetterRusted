@@ -36,7 +36,8 @@ enum class Hook : int32_t {
     Gather = BR_HOOK_GATHER,
     LootSpawned = BR_HOOK_LOOT_SPAWNED,
     PlayerRespawned = BR_HOOK_PLAYER_RESPAWNED,
-    WorldPrefab = BR_HOOK_WORLD_PREFAB
+    WorldPrefab = BR_HOOK_WORLD_PREFAB,
+    WorldGenMonument = BR_HOOK_WORLDGEN_MONUMENT
 };
 
 enum class GatherKind : int32_t { Dispenser = BR_GATHER_DISPENSER, Bonus = BR_GATHER_BONUS, Pickup = BR_GATHER_PICKUP };

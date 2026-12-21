@@ -85,8 +85,11 @@ typedef enum br_hook_id {
                                         kind = br_gather_kind. Output: hook_set_amount (0 gives nothing). Hot path. */
     BR_HOOK_LOOT_SPAWNED = 14,       /* entity_net_id, entity_prefab, x, y, z: a loot container was filled. Use container_* on it. */
     BR_HOOK_PLAYER_RESPAWNED = 15,   /* steam_id, player_name: after the game gave its default items. */
-    BR_HOOK_WORLD_PREFAB = 16        /* entity_prefab = prefab path, text = category, x, y, z, during world load.
+    BR_HOOK_WORLD_PREFAB = 16,       /* entity_prefab = prefab path, text = category, x, y, z, during world load.
                                         Cancellable: the prefab is not spawned (removes monuments). Plugins load before the world. */
+    BR_HOOK_WORLDGEN_MONUMENT = 17   /* entity_prefab = monument prefab path, text = "Monument": procedural map generation
+                                        considers placing it (only when a new map is generated). Cancellable: excluded from
+                                        the map, no space or roads reserved for it. */
 } br_hook_id;
 
 /* String outputs a hook subscriber can set with hook_set_string. */

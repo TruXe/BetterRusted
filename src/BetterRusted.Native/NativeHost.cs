@@ -435,6 +435,9 @@ namespace BetterRusted.Native
                     case 16:
                         reg = BRHooks.WorldPrefabSpawn.Subscribe(ctx, w => Dispatch(p, 16, 0, null, w.Category, 0, 0, 0, w.Path, w.X, w.Y, w.Z), priority);
                         break;
+                    case 17:
+                        reg = BRHooks.WorldGenMonument.Subscribe(ctx, w => Dispatch(p, 17, 0, null, w.Category, 0, 0, 0, w.Path, 0, 0, 0), priority);
+                        break;
                     default:
                         return Interop.ErrInvalidArgument;
                 }

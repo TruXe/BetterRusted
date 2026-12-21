@@ -76,6 +76,13 @@ namespace BetterRusted.Hooks
         public static readonly HookSlot<BRWorldPrefab> WorldPrefabSpawn = Add(new HookSlot<BRWorldPrefab>("OnBetterWorldPrefabSpawn", true,
             "Map prefab about to spawn during world load. Cancel skips it."));
 
+        /// <summary>
+        /// Procedural map generation considers placing a monument (Path is its prefab). Cancel keeps it off the generated map:
+        /// no space is reserved and no roads lead to it. Only runs when a new map is generated (new seed, size or game version).
+        /// </summary>
+        public static readonly HookSlot<BRWorldPrefab> WorldGenMonument = Add(new HookSlot<BRWorldPrefab>("OnBetterWorldGenMonument", true,
+            "Map generation considers a monument (prefab). Cancel excludes it from the generated map."));
+
         /// <summary>A plugin finished loading.</summary>
         public static readonly HookSlot<string> PluginLoaded = Add(new HookSlot<string>("OnBetterPluginLoaded", false,
             "Plugin loaded (name). Not cancellable."));

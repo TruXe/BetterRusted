@@ -272,6 +272,69 @@ namespace BetterRusted.Rust.Patches
         }
     }
 
+    /// <summary>Asks OnBetterWorldGenMonument once per monument prefab during procedural generation.</summary>
+    internal static class WorldGenFilter
+    {
+        private static readonly Dictionary<string, bool> Excluded = new Dictionary<string, bool>(StringComparer.Ordinal);
+
+        public static bool IsExcluded(Prefab? prefab)
+        {
+            var name = prefab?.Name;
+            if (string.IsNullOrEmpty(name) || !BRHooks.WorldGenMonument.HasSubscribers)
+            {
+                return false;
+            }
+            if (Excluded.TryGetValue(name!, out var excluded))
+            {
+                return excluded;
+            }
+            excluded = false;
+            RustIntegration.Safe("WorldGenMonument", () =>
+            {
+                excluded = BRHooks.WorldGenMonument.Invoke(BRWorldObjects.WorldPrefab(name!, "Monument", 0, 0, 0)).Action != BRHookAction.Continue;
+            });
+            Excluded[name!] = excluded;
+            if (excluded)
+            {
+                BetterRusted.Logging.BRLog.Info("WorldGen", "Excluded from map generation: " + name);
+            }
+            return excluded;
+        }
+    }
+
+    /// <summary>
+    /// Map generation without some monuments. Verified against release#133097: PlaceMonuments.Process tries every candidate with
+    /// private bool TryFindSpawn(Prefab&lt;MonumentInfo&gt; prefab, ...) and ranks it with private static PrefabPriority
+    /// GetPriority(Prefab&lt;MonumentInfo&gt;). An excluded monument never finds a spawn and has the lowest priority, so it does not
+    /// count as a required monument either.
+    /// </summary>
+    [HarmonyPatch(typeof(PlaceMonuments), "TryFindSpawn")]
+    internal static class WorldGenSpawnPatch
+    {
+        private static bool Prefix(Prefab<MonumentInfo> prefab, ref bool __result)
+        {
+            if (!WorldGenFilter.IsExcluded(prefab))
+            {
+                return true;
+            }
+            __result = false;
+            return false;
+        }
+    }
+
+    /// <summary>See <see cref="WorldGenSpawnPatch"/>.</summary>
+    [HarmonyPatch(typeof(PlaceMonuments), "GetPriority")]
+    internal static class WorldGenPriorityPatch
+    {
+        private static void Postfix(Prefab<MonumentInfo> prefab, ref PrefabPriority __result)
+        {
+            if (WorldGenFilter.IsExcluded(prefab))
+            {
+                __result = PrefabPriority.Lowest;
+            }
+        }
+    }
+
     /// <summary>
     /// Infinite stock for vending machines set up with IGameWorld.SetupVendingMachine. Verified: public bool
     /// VendingMachine.DoTransaction(BasePlayer, int, int, ItemContainer, Action, Action, MarketTerminal) and NPCVendingMachine.Refill(),

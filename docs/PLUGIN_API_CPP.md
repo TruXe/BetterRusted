@@ -122,6 +122,7 @@ Unused fields of `br_hook_args` are zero or empty. `struct_size` is the size the
 | `BR_HOOK_GATHER` (1.1) | 13 | `steam_id`, `text` = item shortname, `entity_net_id`/`entity_prefab` = source, `amount`, `kind` (`br_gather_kind`); set `hook_set_amount` | no |
 | `BR_HOOK_LOOT_SPAWNED` (1.1) | 14 | `entity_net_id`, `entity_prefab`, `x`, `y`, `z` after a loot container was filled (start and refresh) | no |
 | `BR_HOOK_PLAYER_RESPAWNED` (1.1) | 15 | `steam_id`, `player_name`, after the default items were given | no |
+| `BR_HOOK_WORLDGEN_MONUMENT` (1.1) | 17 | `entity_prefab` = monument prefab path while a new procedural map is generated | excluded from the generated map (no space or roads for it) |
 | `BR_HOOK_WORLD_PREFAB` (1.1) | 16 | `entity_prefab` = prefab path, `text` = category, `x`, `y`, `z`, while the map loads (native plugins load before the world) | the prefab is not spawned |
 
 `BR_HOOK_CANCEL` on a non-cancellable hook is ignored. Native and C# subscribers share one priority order per hook. The game-side sources of these hooks are UNVERIFIED Harmony patches (ARCHITECTURE.md section 9).

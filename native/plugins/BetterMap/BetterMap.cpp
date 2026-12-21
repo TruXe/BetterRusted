@@ -4,7 +4,8 @@
 //
 // Config (betterrusted/config/plugins/BetterMap.json, editable in the admin panel; removals need a server restart,
 // vendor changes need a plugin reload):
-//   RemoveMonuments        prefab path substrings whose world prefabs are not spawned, e.g. "bandit_town"
+//   RemoveMonuments        prefab path substrings, e.g. "bandit_town": excluded when a new map is generated (new seed or
+//                          size: the map is made without them, no roads lead there) and not spawned on existing maps
 //   CleanupRadius          after the save loads, map entities (owner 0) within this many metres of a removed monument are
 //                          destroyed, so a save made while the monument existed leaves nothing behind (trees, ores and
 //                          other autospawned resources are kept). 0 disables.
@@ -64,6 +65,7 @@ public:
         offsets_ = heli.value("Offsets", json::object());
         vendorDistance_ = std::min(35.0f, std::max(6.0f, brutil::Get<float>(heli, "VendorDistance", 14.0f)));
 
+        host.Subscribe(br::Hook::WorldGenMonument);
         if (!host.Subscribe(br::Hook::WorldPrefab) || !host.Subscribe(br::Hook::ServerReady) || !host.Subscribe(br::Hook::ServerInit)) {
             host.Log(br::LogLevel::Error, "This BetterRusted host does not support world hooks (ABI 1.1 required)");
             return false;
@@ -97,7 +99,13 @@ public:
     }
 
     br::HookResult OnHook(br::Host& host, const br::HookArgs& args) override {
-        if (args.Id() == br::Hook::WorldPrefab) {
+        if (args.Id() == br::Hook::WorldGenMonument) {
+            for (const auto& r : remove_) {
+                if (args.EntityPrefab().find(r) != std::string_view::npos) {
+                    return br::HookResult::Cancel;
+                }
+            }
+        } else if (args.Id() == br::Hook::WorldPrefab) {
             const auto path = args.EntityPrefab();
             for (const auto& r : remove_) {
                 if (path.find(r) != std::string_view::npos) {
