@@ -14,6 +14,55 @@ The game integration (Harmony patch targets, `IHarmonyModHooks`, the game API in
 | MySQL | 8.0 | InnoDB, `utf8mb4` |
 | CMake + C++17 compiler | 3.16+, MSVC 2019+ / GCC 9+ / Clang 10+ | only to build native plugins |
 
+## Quick install with SteamCMD
+
+`installer/install.sh` (Linux) and `installer/install.ps1` (Windows) carry out sections 1 and 2 in one run:
+
+1. Download SteamCMD if it is missing.
+2. Install or update RustDedicated (app 258550) with `+login anonymous`.
+3. Build BetterRusted against that server's `RustDedicated_Data/Managed`.
+4. Deploy BetterRusted into the server.
+5. Create `start-server.sh` or `start-server.bat` with a generated RCON password if no start script exists.
+
+They need the .NET 8 SDK on the machine they run on, unless `--package` is used. MySQL is not set up by the installer (section 3).
+
+Linux:
+
+```bash
+./installer/install.sh --server-dir /srv/rust
+```
+
+Windows (PowerShell):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\installer\install.ps1 -ServerDir C:\rustserver
+```
+
+Run the same command again to update the game and BetterRusted; stop the server first. The installer refuses to run while that server's RustDedicated process is running, unless forced. It replaces `betterrusted/lib/` and `HarmonyMods/BetterRusted.Bootstrap.dll` and never touches `config/`, `plugins/`, `native/`, `logs/` or an existing start script.
+
+| Linux | Windows | Meaning |
+|---|---|---|
+| `--server-dir DIR` | `-ServerDir` | Server folder. Default `./rustserver`. |
+| `--steamcmd-dir DIR` | `-SteamCmdDir` | SteamCMD folder. Default `~/steamcmd` or `C:\steamcmd`. |
+| `--branch NAME` | `-Branch` | Rust beta branch such as `staging`. Default public. |
+| `--validate` | `-Validate` | Verify every server file. |
+| `--skip-server` | `-SkipServer` | Do not run SteamCMD. |
+| `--source DIR` | `-Source` | BetterRusted source tree. Default the repository containing the installer. |
+| `--package PATH` | `-Package` | Deploy a prebuilt `.zip` or folder instead of building. |
+| `--pack FILE.zip` | `-Pack` | Also write the built package, for servers without the .NET SDK. |
+| `--self-contained-compiler` | `-SelfContainedCompiler` | Bundle the .NET runtime with the plugin compiler. |
+| `--skip-betterrusted` | `-SkipBetterRusted` | Only install or update the server. |
+| `--no-start-script` | `-NoStartScript` | Do not create a start script. |
+| `--force` | `-Force` | Continue while the server is running. |
+
+On Linux, SteamCMD needs 32-bit libraries. On Debian or Ubuntu:
+
+```bash
+sudo dpkg --add-architecture i386 && sudo apt-get update && sudo apt-get install lib32gcc-s1
+```
+
+To deploy to several servers, build once with `--pack br.zip` and run `install.sh --package br.zip` on the others. A package built against one Rust version must be rebuilt after a Rust update (section 8).
+
 ## 1. Build
 
 On a machine with the .NET 8 SDK and a copy of the server's `RustDedicated_Data/Managed` folder:
@@ -145,6 +194,8 @@ Logs are written to `betterrusted/logs/` (daily files, 20 MB parts, 14 days kept
 Both folders are watched; new, changed and deleted files are loaded, reloaded and unloaded while the server runs.
 
 ## 8. After a Rust update
+
+With the installer, stop the server and run it again: it updates the game and rebuilds BetterRusted against the new assemblies in one step. A build failure stops it before anything is deployed, so the previous BetterRusted stays in place. The manual steps:
 
 1. Copy the new `RustDedicated_Data/Managed` to the build machine and rebuild with `-p:RustManagedDir=...`. A compile error in `BetterRusted.Rust` names the game member that changed.
 2. Start a staging server and read the `Game integration installed` line. A failed patch lists the patch class in the error; update the target in `src/BetterRusted.Rust/Patches/` and its UNVERIFIED note.
