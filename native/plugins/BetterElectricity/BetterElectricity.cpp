@@ -25,6 +25,7 @@ struct ConVar {
     std::string name;
     std::string value;     // value this plugin enforces
     std::string original;  // value before the plugin changed it
+    std::string fallback;  // Rust's default, used when the console cannot be read yet (plugins load before it is ready)
 };
 
 // "powergrid.fuselifespanseconds: \"9600\"" -> "9600"
@@ -51,25 +52,33 @@ public:
         const json cfg = brutil::LoadConfig(host, defaults);
         if (brutil::Get<bool>(cfg, "AlwaysOn", true)) {
             const int fuses = std::max(1, brutil::Get<int>(cfg, "SimulatedFuses", 100));
-            vars_.push_back({"powergrid.simulatePowerPlantFuses", std::to_string(fuses), {}});
+            vars_.push_back({"powergrid.simulatePowerPlantFuses", std::to_string(fuses), {}, "0"});
         }
         if (brutil::Get<bool>(cfg, "FusesNeverDecay", true)) {
-            vars_.push_back({"powergrid.fuseLifespanSeconds", "0", {}});
+            vars_.push_back({"powergrid.fuseLifespanSeconds", "0", {}, "9600"});
         }
         if (brutil::Get<bool>(cfg, "MarketplaceAlwaysPowered", true)) {
-            vars_.push_back({"powergrid.marketplaceRequiredChargeFraction", "0", {}});
+            vars_.push_back({"powergrid.marketplaceRequiredChargeFraction", "0", {}, "0.5"});
         }
-        vars_.push_back({"powergrid.enabled", "True", {}});
+        vars_.push_back({"powergrid.enabled", "True", {}, "True"});
 
         for (auto& v : vars_) {
             v.original = ParseValue(host.RunConsole(v.name).value_or(""));
+            // Empty: console not ready yet. Equal to our value: left over from a previous load of this plugin.
+            if (v.original.empty() || brutil::Lower(v.original) == brutil::Lower(v.value)) {
+                v.original = v.fallback;
+            }
         }
         Apply();
 
         host.Subscribe(br::Hook::ServerInit);
         host.Subscribe(br::Hook::ServerReady);
         host.RegisterCommand("betterelectricity.status", false, [this](const br::CommandCall& call) { call.Reply(Status()); });
-        host.Log(br::LogLevel::Info, "BetterElectricity ready: " + Status());
+        // At server start the console answers only later; the status is logged once the server is ready.
+        const auto status = Status();
+        if (status.find("=,") == std::string::npos && status.back() != '=') {
+            host.Log(br::LogLevel::Info, "BetterElectricity ready: " + status);
+        }
         return true;
     }
 
@@ -86,6 +95,7 @@ public:
         // server.cfg runs after plugins load; enforce again once the world is up.
         Apply();
         if (args.Id() == br::Hook::ServerReady) {
+            host.Log(br::LogLevel::Info, "BetterElectricity active: " + Status());
             const json list = brutil::ParseOr(host.Monuments(), json::array());
             bool plant = false;
             for (const auto& m : list) {
