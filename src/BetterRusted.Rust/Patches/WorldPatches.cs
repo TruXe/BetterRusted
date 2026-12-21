@@ -272,6 +272,23 @@ namespace BetterRusted.Rust.Patches
         }
     }
 
+    /// <summary>
+    /// Infinite stock for vending machines set up with IGameWorld.SetupVendingMachine. Verified: public bool
+    /// VendingMachine.DoTransaction(BasePlayer, int, int, ItemContainer, Action, Action, MarketTerminal) and NPCVendingMachine.Refill(),
+    /// which tops every order up to its max stock once its refill delay (0 here) has passed.
+    /// </summary>
+    [HarmonyPatch(typeof(VendingMachine), nameof(VendingMachine.DoTransaction))]
+    internal static class VendingTransactionPatch
+    {
+        private static void Postfix(VendingMachine __instance, bool __result)
+        {
+            if (__result && __instance is NPCVendingMachine vm && RustGameServer.InfiniteVending.Contains(vm))
+            {
+                RustIntegration.Safe("VendingRefill", vm.Refill);
+            }
+        }
+    }
+
     /// <summary>Verified: public void BasePlayer.RespawnAt(Vector3, Quaternion, BaseEntity); default items are given inside it.</summary>
     [HarmonyPatch(typeof(BasePlayer), nameof(BasePlayer.RespawnAt))]
     internal static class PlayerRespawnPatch

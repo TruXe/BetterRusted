@@ -78,6 +78,25 @@ namespace BetterRusted.Game
 
         /// <inheritdoc cref="X" />
         public float Z { get; set; }
+
+        /// <summary>Yaw in degrees.</summary>
+        public float RotationY { get; set; }
+    }
+
+    /// <summary>One trade of a vending machine: the player pays <see cref="CurrencyAmount"/> x <see cref="CurrencyItem"/> and receives <see cref="SellAmount"/> x <see cref="SellItem"/>.</summary>
+    public sealed class BRVendingOrder
+    {
+        /// <summary>Item the player receives.</summary>
+        public string SellItem { get; set; } = string.Empty;
+
+        /// <summary>Amount the player receives per trade.</summary>
+        public int SellAmount { get; set; } = 1;
+
+        /// <summary>Item the player pays with.</summary>
+        public string CurrencyItem { get; set; } = string.Empty;
+
+        /// <summary>Amount the player pays per trade.</summary>
+        public int CurrencyAmount { get; set; } = 1;
     }
 
     /// <summary>A player's live state.</summary>
@@ -97,6 +116,9 @@ namespace BetterRusted.Game
 
         /// <summary>Vanilla auth level: 0 none, 1 moderator, 2 owner.</summary>
         public int AuthLevel { get; set; }
+
+        /// <summary>View direction yaw in degrees.</summary>
+        public float Yaw { get; set; }
     }
 
     /// <summary>
@@ -138,6 +160,12 @@ namespace BetterRusted.Game
 
         /// <summary>State of a connected player, or null when offline.</summary>
         BRPlayerState? PlayerState(ulong steamId);
+
+        /// <summary>
+        /// Replaces the trades of an NPC vending machine (prefabs under .../vendingmachine/npcvendingmachines/) with up to 7 orders
+        /// at fixed prices. With <paramref name="infinite"/> the stock is refilled after every trade, so it never runs out.
+        /// </summary>
+        void SetupVendingMachine(ulong netId, string name, IReadOnlyList<BRVendingOrder> orders, bool infinite);
 
         /// <summary>Networked entities within <paramref name="radius"/> metres of a point; real players excluded, NPCs included.</summary>
         IReadOnlyList<BREntityInfo> FindEntities(float x, float y, float z, float radius);

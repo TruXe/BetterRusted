@@ -204,8 +204,64 @@ namespace BetterRusted.Rust
                 Y = pos.y,
                 Z = pos.z,
                 Alive = !bp.IsDead(),
-                AuthLevel = (int)(bp.net?.connection?.authLevel ?? 0)
+                AuthLevel = (int)(bp.net?.connection?.authLevel ?? 0),
+                Yaw = (bp.eyes != null ? bp.eyes.rotation : bp.transform.rotation).eulerAngles.y
             };
+        }
+
+        /// <summary>NPC vending machines set up with infinite stock; refilled after each trade by VendingTransactionPatch.</summary>
+        internal static readonly HashSet<NPCVendingMachine> InfiniteVending = new HashSet<NPCVendingMachine>();
+
+        /// <inheritdoc />
+        public void SetupVendingMachine(ulong netId, string name, IReadOnlyList<BRVendingOrder> orders, bool infinite)
+        {
+            MainThread.Assert("SetupVendingMachine");
+            var vm = Find(netId) as NPCVendingMachine ?? throw new ArgumentException("Entity " + netId + " is not an NPC vending machine");
+            if (orders == null || orders.Count == 0 || orders.Count > 7)
+            {
+                throw new ArgumentException("A vending machine takes 1 to 7 orders");
+            }
+            var entries = new NPCVendingOrder.Entry[orders.Count];
+            for (var i = 0; i < orders.Count; i++)
+            {
+                var o = orders[i];
+                if (o.SellAmount < 1 || o.CurrencyAmount < 1)
+                {
+                    throw new ArgumentException("Order amounts must be at least 1");
+                }
+                entries[i] = new NPCVendingOrder.Entry
+                {
+                    sellItem = ItemManager.FindItemDefinition(o.SellItem) ?? throw new ArgumentException("Unknown item '" + o.SellItem + "'"),
+                    sellItemAmount = o.SellAmount,
+                    currencyItem = ItemManager.FindItemDefinition(o.CurrencyItem) ?? throw new ArgumentException("Unknown item '" + o.CurrencyItem + "'"),
+                    currencyAmount = o.CurrencyAmount,
+                    // Enough stock for many trades; with infinite it is topped up after every trade.
+                    maxStock = Math.Max(1, Math.Min(100, 100000 / Math.Max(1, o.SellAmount))),
+                    refillAmount = 100,
+                    refillDelay = infinite ? 0f : 10f
+                };
+            }
+            var order = UnityEngine.ScriptableObject.CreateInstance<NPCVendingOrder>();
+            order.orders = entries;
+            vm.alternativeVendingOrders = null;
+            vm.vendingOrders = order;
+            vm.BypassDynamicPricing = true;
+            if (!string.IsNullOrEmpty(name))
+            {
+                vm.shopName = name;
+            }
+            vm.InstallFromVendingOrders();
+            if (infinite)
+            {
+                InfiniteVending.RemoveWhere(m => m == null || m.IsDestroyed);
+                InfiniteVending.Add(vm);
+            }
+            else
+            {
+                InfiniteVending.Remove(vm);
+            }
+            vm.UpdateMapMarker();
+            vm.SendNetworkUpdate();
         }
 
         /// <inheritdoc />
@@ -234,7 +290,8 @@ namespace BetterRusted.Rust
                     OwnerId = e.OwnerID,
                     X = pos.x,
                     Y = pos.y,
-                    Z = pos.z
+                    Z = pos.z,
+                    RotationY = e.transform.rotation.eulerAngles.y
                 });
             }
             return list;

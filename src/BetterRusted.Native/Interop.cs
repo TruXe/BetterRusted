@@ -100,6 +100,7 @@ namespace BetterRusted.Native
             public IntPtr PlayerState;
             public IntPtr TerrainHeight;
             public IntPtr EntitiesInRadius;
+            public IntPtr VendingSetup;
         }
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]

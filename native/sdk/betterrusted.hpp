@@ -5,6 +5,7 @@
 
 #include "betterrusted_api.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <functional>
@@ -67,10 +68,13 @@ public:
     float X() const noexcept { return raw_.x; }
     float Y() const noexcept { return raw_.y; }
     float Z() const noexcept { return raw_.z; }
-    int64_t Amount() const noexcept { return raw_.amount; }
-    GatherKind Kind() const noexcept { return static_cast<GatherKind>(raw_.kind); }
+    // 1.1 fields; 0 when the host is older.
+    int64_t Amount() const noexcept { return Has11() ? raw_.amount : 0; }
+    GatherKind Kind() const noexcept { return Has11() ? static_cast<GatherKind>(raw_.kind) : GatherKind::Dispenser; }
 
 private:
+    bool Has11() const noexcept { return raw_.struct_size >= offsetof(br_hook_args, reserved2) + sizeof(uint32_t); }
+
     const br_hook_args& raw_;
 };
 
@@ -194,22 +198,22 @@ public:
     bool SetHookNameColor(std::string_view color) const noexcept { return SetHookString(BR_FIELD_NAME_COLOR, color); }
 
     bool SetHookAmount(int64_t amount) const noexcept {
-        return api_ != nullptr && api_->hook_set_amount(self_, amount) == BR_OK;
+        return Has(offsetof(br_host_api, hook_set_amount)) && api_->hook_set_amount(self_, amount) == BR_OK;
     }
 
     // Merged plugin config (betterrusted/config/plugins/<Name>.json) with defaults filled in.
     std::optional<std::string> LoadConfig(std::string_view defaultsJson) const {
-        return Out([&](br_buffer* out) { return api_->config_load(self_, defaultsJson.data(), defaultsJson.size(), out); });
+        return Out(offsetof(br_host_api, config_load), [&](br_buffer* out) { return api_->config_load(self_, defaultsJson.data(), defaultsJson.size(), out); });
     }
 
     // JSON array of the player's groups, highest rank first.
     std::optional<std::string> PlayerGroups(uint64_t steamId) const {
-        return Out([&](br_buffer* out) { return api_->player_groups(self_, steamId, out); });
+        return Out(offsetof(br_host_api, player_groups), [&](br_buffer* out) { return api_->player_groups(self_, steamId, out); });
     }
 
     GiveResult GiveItem(uint64_t steamId, std::string_view shortname, int32_t amount, uint64_t skin = 0,
                         ItemContainer container = ItemContainer::Main) const noexcept {
-        if (api_ == nullptr) {
+        if (!Has(offsetof(br_host_api, give_item))) {
             return GiveResult::Failed;
         }
         const int32_t rc = api_->give_item(self_, steamId, shortname.data(), shortname.size(), amount, skin,
@@ -218,28 +222,28 @@ public:
     }
 
     bool CuiAdd(uint64_t steamId, std::string_view json) const noexcept {
-        return api_ != nullptr && api_->cui_add(self_, steamId, json.data(), json.size()) == BR_OK;
+        return Has(offsetof(br_host_api, cui_add)) && api_->cui_add(self_, steamId, json.data(), json.size()) == BR_OK;
     }
 
     bool CuiDestroy(uint64_t steamId, std::string_view name) const noexcept {
-        return api_ != nullptr && api_->cui_destroy(self_, steamId, name.data(), name.size()) == BR_OK;
+        return Has(offsetof(br_host_api, cui_destroy)) && api_->cui_destroy(self_, steamId, name.data(), name.size()) == BR_OK;
     }
 
     // JSON array of {"slot","item","amount","category","maxStack","skin"}.
     std::optional<std::string> ContainerItems(uint64_t netId) const {
-        return Out([&](br_buffer* out) { return api_->container_items(self_, netId, out); });
+        return Out(offsetof(br_host_api, container_items), [&](br_buffer* out) { return api_->container_items(self_, netId, out); });
     }
 
     bool ContainerSetAmount(uint64_t netId, int32_t slot, int32_t amount) const noexcept {
-        return api_ != nullptr && api_->container_set_amount(self_, netId, slot, amount) == BR_OK;
+        return Has(offsetof(br_host_api, container_set_amount)) && api_->container_set_amount(self_, netId, slot, amount) == BR_OK;
     }
 
     bool ContainerAdd(uint64_t netId, std::string_view shortname, int32_t amount) const noexcept {
-        return api_ != nullptr && api_->container_add(self_, netId, shortname.data(), shortname.size(), amount) == BR_OK;
+        return Has(offsetof(br_host_api, container_add)) && api_->container_add(self_, netId, shortname.data(), shortname.size(), amount) == BR_OK;
     }
 
     std::optional<uint64_t> SpawnEntity(std::string_view prefab, float x, float y, float z, float rotY = 0.0f) const noexcept {
-        if (api_ == nullptr) {
+        if (!Has(offsetof(br_host_api, spawn_entity))) {
             return std::nullopt;
         }
         uint64_t id = 0;
@@ -249,21 +253,21 @@ public:
         return id;
     }
 
-    bool KillEntity(uint64_t netId) const noexcept { return api_ != nullptr && api_->kill_entity(self_, netId) == BR_OK; }
+    bool KillEntity(uint64_t netId) const noexcept { return Has(offsetof(br_host_api, kill_entity)) && api_->kill_entity(self_, netId) == BR_OK; }
 
     // JSON array of {"name","display","x","y","z","rotY"}.
     std::optional<std::string> Monuments() const {
-        return Out([&](br_buffer* out) { return api_->monuments(self_, out); });
+        return Out(offsetof(br_host_api, monuments), [&](br_buffer* out) { return api_->monuments(self_, out); });
     }
 
     // JSON {"x","y","z","alive","authLevel"} of a connected player.
     std::optional<std::string> PlayerState(uint64_t steamId) const {
-        return Out([&](br_buffer* out) { return api_->player_state(self_, steamId, out); });
+        return Out(offsetof(br_host_api, player_state), [&](br_buffer* out) { return api_->player_state(self_, steamId, out); });
     }
 
     std::optional<float> TerrainHeight(float x, float z) const noexcept {
         float y = 0.0f;
-        if (api_ == nullptr || api_->terrain_height(self_, x, z, &y) != BR_OK) {
+        if (!Has(offsetof(br_host_api, terrain_height)) || api_->terrain_height(self_, x, z, &y) != BR_OK) {
             return std::nullopt;
         }
         return y;
@@ -271,17 +275,25 @@ public:
 
     // JSON array of {"id","prefab","owner","x","y","z"}.
     std::optional<std::string> EntitiesInRadius(float x, float y, float z, float radius) const {
-        return Out([&](br_buffer* out) { return api_->entities_in_radius(self_, x, y, z, radius, out); });
+        return Out(offsetof(br_host_api, entities_in_radius), [&](br_buffer* out) { return api_->entities_in_radius(self_, x, y, z, radius, out); });
+    }
+
+    // JSON {"name","infinite","orders":[{"sell","sellAmount","currency","currencyAmount"}]}, 1-7 orders.
+    bool VendingSetup(uint64_t netId, std::string_view json) const noexcept {
+        return Has(offsetof(br_host_api, vending_setup)) && api_->vending_setup(self_, netId, json.data(), json.size()) == BR_OK;
     }
 
 private:
+    // True when the host table has the member at this offset (ABI 1.1 members are absent on 1.0 hosts).
+    bool Has(size_t offset) const noexcept { return api_ != nullptr && api_->struct_size >= offset + sizeof(void*); }
+
     bool SetHookString(int32_t field, std::string_view text) const noexcept {
-        return api_ != nullptr && api_->hook_set_string(self_, field, text.data(), text.size()) == BR_OK;
+        return Has(offsetof(br_host_api, hook_set_string)) && api_->hook_set_string(self_, field, text.data(), text.size()) == BR_OK;
     }
 
     template <typename Fn>
-    std::optional<std::string> Out(Fn&& call) const {
-        if (api_ == nullptr) {
+    std::optional<std::string> Out(size_t member, Fn&& call) const {
+        if (!Has(member)) {
             return std::nullopt;
         }
         br_buffer out{nullptr, 0};
@@ -373,7 +385,7 @@ inline Runtime& State() {
         return &meta;                                                                                               \
     }                                                                                                               \
     extern "C" BR_EXPORT int32_t BR_CALL br_plugin_init(const br_host_api* host, br_plugin_handle self) {           \
-        if (host == nullptr || host->api_version != BR_API_VERSION || host->struct_size < sizeof(br_host_api)) {    \
+        if (host == nullptr || host->api_version != BR_API_VERSION || host->struct_size < BR_HOST_API_SIZE_1_0) {    \
             return BR_ERR_INVALID_ARGUMENT;                                                                         \
         }                                                                                                           \
         auto& state = ::betterrusted::detail::State();                                                              \
@@ -409,7 +421,7 @@ inline Runtime& State() {
     }                                                                                                               \
     extern "C" BR_EXPORT int32_t BR_CALL br_plugin_on_hook(const br_hook_args* args) {                              \
         auto& state = ::betterrusted::detail::State();                                                              \
-        if (args == nullptr || !state.plugin || args->struct_size < sizeof(br_hook_args)) {                         \
+        if (args == nullptr || !state.plugin || args->struct_size < offsetof(br_hook_args, amount)) {                         \
             return BR_HOOK_CONTINUE;                                                                                \
         }                                                                                                           \
         try {                                                                                                       \

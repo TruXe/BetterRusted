@@ -55,6 +55,7 @@ namespace BetterRusted.Native
         private static readonly Interop.IdOutFn PlayerStateDelegate = PlayerState;
         private static readonly Interop.TerrainHeightFn TerrainHeightDelegate = TerrainHeight;
         private static readonly Interop.EntitiesInRadiusFn EntitiesInRadiusDelegate = EntitiesInRadius;
+        private static readonly Interop.IdStringFn VendingSetupDelegate = VendingSetup;
 
         /// <summary>Outputs a plugin may set while one hook call is dispatched to it.</summary>
         internal sealed class HookOutputs
@@ -115,7 +116,8 @@ namespace BetterRusted.Native
                     Monuments = Marshal.GetFunctionPointerForDelegate(MonumentsDelegate),
                     PlayerState = Marshal.GetFunctionPointerForDelegate(PlayerStateDelegate),
                     TerrainHeight = Marshal.GetFunctionPointerForDelegate(TerrainHeightDelegate),
-                    EntitiesInRadius = Marshal.GetFunctionPointerForDelegate(EntitiesInRadiusDelegate)
+                    EntitiesInRadius = Marshal.GetFunctionPointerForDelegate(EntitiesInRadiusDelegate),
+                    VendingSetup = Marshal.GetFunctionPointerForDelegate(VendingSetupDelegate)
                 };
                 var mem = Marshal.AllocHGlobal(Marshal.SizeOf<Interop.BrHostApi>());
                 Marshal.StructureToPtr(api, mem, false);
@@ -934,7 +936,8 @@ namespace BetterRusted.Native
                     ["y"] = st.Y,
                     ["z"] = st.Z,
                     ["alive"] = st.Alive,
-                    ["authLevel"] = st.AuthLevel
+                    ["authLevel"] = st.AuthLevel,
+                    ["yaw"] = st.Yaw
                 }));
                 return Interop.Ok;
             });
@@ -980,10 +983,57 @@ namespace BetterRusted.Native
                         ["owner"] = e.OwnerId,
                         ["x"] = e.X,
                         ["y"] = e.Y,
-                        ["z"] = e.Z
+                        ["z"] = e.Z,
+                        ["rotY"] = e.RotationY
                     });
                 }
                 WriteBuffer(outBuffer, BRJson.Serialize(list));
+                return Interop.Ok;
+            });
+        }
+
+        private static int VendingSetup(ulong self, ulong netId, IntPtr json, UIntPtr len)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (!Interop.TryReadString(json, len, 65536, out var text) || text.Length == 0)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            JsonObject spec;
+            try
+            {
+                spec = BRJson.ParseObject(text);
+            }
+            catch (JsonParseException ex)
+            {
+                BRLog.Warning(p.Info.Name, "vending_setup: invalid JSON: " + ex.Message);
+                return Interop.ErrInvalidArgument;
+            }
+            var orders = new List<BRVendingOrder>();
+            if (spec["orders"] is List<object?> list)
+            {
+                foreach (var o in list)
+                {
+                    if (o is JsonObject j)
+                    {
+                        orders.Add(new BRVendingOrder
+                        {
+                            SellItem = j.GetString("sell") ?? string.Empty,
+                            SellAmount = j.GetInt("sellAmount", 1),
+                            CurrencyItem = j.GetString("currency") ?? string.Empty,
+                            CurrencyAmount = j.GetInt("currencyAmount", 1)
+                        });
+                    }
+                }
+            }
+            var name = spec.GetString("name") ?? string.Empty;
+            var infinite = spec.GetBool("infinite", true);
+            return World(p, "vending_setup", w =>
+            {
+                w.SetupVendingMachine(netId, name, orders, infinite);
                 return Interop.Ok;
             });
         }

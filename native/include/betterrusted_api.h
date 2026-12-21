@@ -21,7 +21,7 @@
  * Revisions (BR_API_VERSION stays 1; members are only appended, so check struct_size before using newer ones):
  *  - 1.0: br_hook_args 104 bytes, br_host_api 104 bytes.
  *  - 1.1: hooks 12-16; br_hook_args gains amount/kind (120 bytes); br_host_api gains hook outputs, config, groups,
- *         items, CUI, containers, entities, monuments, player state, terrain height and entity search (232 bytes). BR_HOST_API_SIZE_1_1 tells them apart.
+ *         items, CUI, containers, entities, monuments, player state, terrain height, entity search and vending setup (240 bytes). BR_HOST_API_SIZE_1_1 tells them apart.
  */
 #ifndef BETTERRUSTED_API_H
 #define BETTERRUSTED_API_H
@@ -260,19 +260,24 @@ typedef struct br_host_api {
     /* Monuments of the map: JSON array of {"name" (prefab path),"display","x","y","z","rotY"}. Valid after BR_HOOK_SERVER_INIT. */
     int32_t (BR_CALL* monuments)(br_plugin_handle self, br_buffer* out);
 
-    /* Live state of a connected player: JSON {"x","y","z","alive","authLevel"}. */
+    /* Live state of a connected player: JSON {"x","y","z","alive","authLevel","yaw"}. */
     int32_t (BR_CALL* player_state)(br_plugin_handle self, uint64_t steam_id, br_buffer* out);
 
     /* Terrain height at (x, z); sea level is 0. */
     int32_t (BR_CALL* terrain_height)(br_plugin_handle self, float x, float z, float* out_y);
 
     /* Networked entities (real players excluded, NPCs included) within radius metres (at most 2000): JSON array of
-       {"id","prefab","owner" (SteamID, 0 for map entities),"x","y","z"}. */
+       {"id","prefab","owner" (SteamID, 0 for map entities),"x","y","z","rotY"}. */
     int32_t (BR_CALL* entities_in_radius)(br_plugin_handle self, float x, float y, float z, float radius, br_buffer* out);
+
+    /* Sets the trades of an NPC vending machine (spawn one of the .../vendingmachine/npcvendingmachines/ prefabs first) from
+       JSON {"name","infinite": true,"orders":[{"sell","sellAmount","currency","currencyAmount"}]} with 1-7 orders. Prices are
+       fixed (no dynamic pricing); "infinite" refills the stock after every trade. Paid currency items are destroyed. */
+    int32_t (BR_CALL* vending_setup)(br_plugin_handle self, uint64_t net_id, const char* json, size_t len);
 } br_host_api;
 
 #define BR_HOST_API_SIZE_1_0 (offsetof(br_host_api, free_buffer) + sizeof(void*))
-#define BR_HOST_API_SIZE_1_1 (offsetof(br_host_api, entities_in_radius) + sizeof(void*))
+#define BR_HOST_API_SIZE_1_1 (offsetof(br_host_api, vending_setup) + sizeof(void*))
 
 /* Static plugin metadata returned by br_plugin_info. */
 typedef struct br_plugin_meta {

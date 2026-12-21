@@ -43,7 +43,8 @@ namespace BetterRusted.Rust
             typeof(GatherCreatePatch),
             typeof(LootSpawnedPatch),
             typeof(PlayerRespawnPatch),
-            typeof(WorldPrefabPatch)
+            typeof(WorldPrefabPatch),
+            typeof(VendingTransactionPatch)
         };
 
         /// <summary>Installs the driver and patches. Main thread.</summary>
