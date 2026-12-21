@@ -203,6 +203,24 @@ With the installer, stop the server and run it again: it updates the game and re
 
 C# plugins that use only the BetterRusted API need no change. Plugins that use game types directly recompile automatically at startup and report errors if the game API moved.
 
+### Automatic updates (Windows)
+
+`installer/updater.ps1` checks Steam for a new RustDedicated build and applies it with an in-game warning:
+
+1. compares the installed build (`steamapps/appmanifest_258550.acf`) with the branch's build from `steamcmd +app_info_print 258550`,
+2. announces the update for `-NoticeMinutes` (default 10) with the BetterUpdate plugin's countdown banner and chat messages (chat only without the plugin; `betterupdate.cancel` in game postpones it to the next check),
+3. saves and stops the server over RCON (password and port from the start script),
+4. runs `install.ps1` (SteamCMD update, BetterRusted rebuild and deploy; a failed build keeps the previous BetterRusted),
+5. starts the server with its start script. With `-MySqlStart` it also starts MySQL when nothing listens on `-MySqlPort`.
+
+```powershell
+.\installer\updater.ps1 -ServerDir C:\rustserver -CheckOnly                         # check only
+.\installer\updater.ps1 -ServerDir C:\rustserver -MySqlStart C:\mysql\start.bat -Install   # every 15 minutes
+.\installer\updater.ps1 -ServerDir C:\rustserver -Uninstall
+```
+
+`-Install` registers a scheduled task for the current user (`-IntervalMinutes`, default 15). Only one updater runs at a time; everything is logged to `betterrusted/logs/updater.log` and each install to `betterrusted/logs/install-*.log`.
+
 ## 9. Upgrading BetterRusted
 
 Stop the server, replace `HarmonyMods/BetterRusted.Bootstrap.dll` and the contents of `betterrusted/lib/`, start the server. New migrations apply automatically. Keep `config/`, `plugins/` and `native/`.

@@ -27,4 +27,6 @@ panel (Plugins > Config) and press Reload.
 
 | BetterPVEZ | Zones: Safe (green: Ranches, Large Barns, fishing villages, Outpost), PVP (red: every other monument incl. oil rigs and underwater labs) and PVE everywhere else (blue tint). PvP only when both players stand in a PVP zone; other players' buildings and deployables can only be damaged inside PVP zones; damage through turrets, traps and fire counts as the owner's. Zones are drawn on the map, players see their zone on screen and get a chat message when it changes. Monument lists, radii, colors, custom zones and Czech messages are configurable. | `/zone`, `pvez.zones` (console) |
 
+| BetterUpdate | Countdown banner and chat messages before a server update or restart; started by `installer/updater.ps1` over RCON. Czech messages, configurable. | `betterupdate.notify <s> [reason]`, `betterupdate.cancel`, `betterupdate.status` |
+
 Removing Bandit Camp also removes its vanilla shops and the Airwolf vendor there; BetterMap's ranch vendors replace the latter.
