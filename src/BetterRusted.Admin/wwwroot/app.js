@@ -625,6 +625,25 @@
             if (v) post("/permissions", { permission: v.permission, granted: true }, "Granted");
           } }) : null))));
 
+    if (p.authLevel !== undefined && p.authLevel !== null) {
+      const levels = ["None", "Moderator (auth level 1)", "Owner / super admin (auth level 2)"];
+      const card = h("div", { class: "card" },
+        h("h3", { text: "Rust admin (vanilla)" }),
+        h("p", { class: "muted", text: "Stored in the server's users.cfg, same as the ownerid and moderatorid console commands. Applies immediately if the player is online." }),
+        h("div", { class: "toolbar" },
+          h("span", null, "Current: ", h("strong", { text: levels[p.authLevel] || String(p.authLevel) })),
+          h("span", { class: "grow" }),
+          canRole("owner") ? [2, 1, 0].filter((l) => l !== p.authLevel).map((l) => h("button", {
+            class: l === 2 ? "small primary" : "small",
+            text: l === 0 ? "Remove admin" : l === 1 ? "Make moderator" : "Make owner (super admin)",
+            onclick: async () => {
+              if (!await confirmDialog("Set vanilla auth level of " + (p.name || p.steam_id) + " to: " + levels[l] + "?", "Apply")) return;
+              post("/authlevel", { level: l, name: p.name || "" }, "Auth level updated");
+            }
+          })) : h("span", { class: "muted", text: "owner role required to change" })));
+      root.appendChild(card);
+    }
+
     const tabs = h("div", { class: "tabs" });
     const pane = h("div", { class: "card" });
     const sections = {
@@ -747,6 +766,19 @@
   VIEWS.bans = sanctionsView("bans");
   VIEWS.mutes = sanctionsView("mutes");
 
+  function normColor(c) {
+    if (!c) return "#ffffff";
+    if (/^#[0-9a-fA-F]{3}$/.test(c)) return "#" + c[1] + c[1] + c[2] + c[2] + c[3] + c[3];
+    return /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : "#ffffff";
+  }
+
+  function prefixChip(g) {
+    if (!g.chatPrefix) return null;
+    const chip = h("span", { class: "chat-prefix", text: g.chatPrefix, title: "Chat prefix" });
+    chip.style.color = normColor(g.chatColor);
+    return chip;
+  }
+
   VIEWS.groups = async (root) => {
     const [groups, perms] = await Promise.all([api("GET", "/api/groups"), api("GET", "/api/permissions")]);
     const names = groups.items.map((g) => g.name);
@@ -754,7 +786,9 @@
       g ? null : { name: "name", label: "Name", required: true, maxlength: 32, hint: "lowercase letters, digits, _ and -" },
       { name: "title", label: "Title", value: g ? g.title : "", maxlength: 64 },
       { name: "rank", label: "Rank", type: "number", value: g ? g.rank : 0 },
-      { name: "parent", label: "Inherits from", type: "select", value: g && g.parent ? g.parent : "", options: [["", "(none)"]].concat(names.filter((n) => !g || n !== g.name)) }
+      { name: "parent", label: "Inherits from", type: "select", value: g && g.parent ? g.parent : "", options: [["", "(none)"]].concat(names.filter((n) => !g || n !== g.name)) },
+      { name: "chatPrefix", label: "Chat prefix", value: g ? g.chatPrefix || "" : "", maxlength: 32, placeholder: "[VIP]", hint: "shown before member names by BetterChat; empty for none" },
+      { name: "chatColor", label: "Prefix color", type: "color", value: normColor(g && g.chatColor) }
     ].filter(Boolean);
     root.appendChild(h("h1", { text: "Groups & permissions" }));
     if (canRole("admin")) {
@@ -770,6 +804,7 @@
       const head = h("div", { class: "toolbar" },
         h("h2", { text: g.name }),
         h("span", { class: "muted", text: g.title + ", rank " + g.rank + (g.parent ? ", inherits " + g.parent : "") + ", " + g.members + " members" + (g.builtIn ? ", built-in" : "") }),
+        prefixChip(g),
         h("span", { class: "grow" }));
       if (canRole("admin")) {
         head.appendChild(h("button", { class: "small", text: "Edit", onclick: async () => {

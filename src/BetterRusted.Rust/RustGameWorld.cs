@@ -1,0 +1,335 @@
+using System;
+using System.Collections.Generic;
+using BetterRusted.Game;
+using BetterRusted.Threading;
+using Network;
+using UnityEngine;
+
+namespace BetterRusted.Rust
+{
+    /// <summary>
+    /// <see cref="IGameWorld"/> on top of the RustDedicated API. Verified against RustDedicated release#133097:
+    /// PlayerInventory.GiveItem(Item, ItemContainer, GiveItemOptions), CommunityEntity.ClientRPC(RpcTarget, T),
+    /// BaseNetworkable.serverEntities.Find(NetworkableId), TerrainMeta.Path.Monuments, ServerUsers.Set/Remove/Save.
+    /// </summary>
+    public sealed partial class RustGameServer : IGameWorld
+    {
+        /// <summary>Entity of the hook being dispatched, so lookups work before the entity is registered by id.</summary>
+        [ThreadStatic] internal static BaseNetworkable? HookEntity;
+
+        // Called through reflection: overload resolution against the game's mscorlib fails on Span-typed overloads, and
+        // TerrainPath.Monuments is internal.
+        private static readonly System.Reflection.MethodInfo? ClientRpcString =
+            typeof(BaseEntity).GetMethod("ClientRPC", new[] { typeof(RpcTarget), typeof(string) });
+        private static readonly System.Reflection.FieldInfo? MonumentsField = HarmonyLib.AccessTools.Field(typeof(TerrainPath), "Monuments");
+
+        /// <inheritdoc />
+        public bool GiveItem(ulong steamId, string shortname, int amount, ulong skin, BRItemContainer container)
+        {
+            MainThread.Assert("GiveItem");
+            var bp = OnlinePlayer(steamId);
+            if (amount < 1)
+            {
+                throw new ArgumentException("amount must be at least 1");
+            }
+            var def = ItemManager.FindItemDefinition(shortname) ?? throw new ArgumentException("Unknown item '" + shortname + "'");
+            var item = ItemManager.Create(def, amount, skin) ?? throw new ArgumentException("Item '" + shortname + "' could not be created");
+            var target = container switch
+            {
+                BRItemContainer.Belt => bp.inventory.containerBelt,
+                BRItemContainer.Wear => bp.inventory.containerWear,
+                _ => null
+            };
+            if (target != null && item.MoveToContainer(target))
+            {
+                return true;
+            }
+            if (bp.inventory.GiveItem(item))
+            {
+                return true;
+            }
+            item.Drop(bp.GetDropPosition(), bp.GetDropVelocity());
+            return false;
+        }
+
+        /// <inheritdoc />
+        public void CuiAdd(ulong steamId, string json)
+        {
+            MainThread.Assert("CuiAdd");
+            var bp = OnlinePlayer(steamId);
+            var ce = CommunityEntity.ServerInstance ?? throw new InvalidOperationException("CommunityEntity is not ready");
+            SendRpc(ce, RpcTarget.Player("AddUI", bp.net.connection), json);
+        }
+
+        /// <inheritdoc />
+        public void CuiDestroy(ulong steamId, string name)
+        {
+            MainThread.Assert("CuiDestroy");
+            var bp = OnlinePlayer(steamId);
+            var ce = CommunityEntity.ServerInstance ?? throw new InvalidOperationException("CommunityEntity is not ready");
+            SendRpc(ce, RpcTarget.Player("DestroyUI", bp.net.connection), name);
+        }
+
+        /// <inheritdoc />
+        public IReadOnlyList<BRContainerItem>? GetContainerItems(ulong netId)
+        {
+            MainThread.Assert("GetContainerItems");
+            var inv = Inventory(netId);
+            if (inv == null)
+            {
+                return null;
+            }
+            var list = new List<BRContainerItem>(inv.itemList.Count);
+            foreach (var item in inv.itemList)
+            {
+                list.Add(new BRContainerItem
+                {
+                    Slot = item.position,
+                    Shortname = item.info.shortname,
+                    Amount = item.amount,
+                    Category = item.info.category.ToString(),
+                    MaxStack = item.MaxStackable(),
+                    Skin = item.skin
+                });
+            }
+            return list;
+        }
+
+        /// <inheritdoc />
+        public void SetContainerItemAmount(ulong netId, int slot, int amount)
+        {
+            MainThread.Assert("SetContainerItemAmount");
+            var inv = Inventory(netId) ?? throw new ArgumentException("Entity " + netId + " has no container");
+            var item = inv.GetSlot(slot) ?? throw new ArgumentException("Slot " + slot + " is empty");
+            if (amount <= 0)
+            {
+                item.RemoveFromContainer();
+                item.Remove();
+                return;
+            }
+            item.amount = Math.Min(amount, item.MaxStackable());
+            item.MarkDirty();
+        }
+
+        /// <inheritdoc />
+        public bool AddContainerItem(ulong netId, string shortname, int amount)
+        {
+            MainThread.Assert("AddContainerItem");
+            var inv = Inventory(netId) ?? throw new ArgumentException("Entity " + netId + " has no container");
+            if (amount < 1)
+            {
+                throw new ArgumentException("amount must be at least 1");
+            }
+            var def = ItemManager.FindItemDefinition(shortname) ?? throw new ArgumentException("Unknown item '" + shortname + "'");
+            var item = ItemManager.Create(def, amount);
+            if (item == null)
+            {
+                return false;
+            }
+            if (item.MoveToContainer(inv))
+            {
+                return true;
+            }
+            item.Remove();
+            return false;
+        }
+
+        /// <inheritdoc />
+        public ulong SpawnEntity(string prefab, float x, float y, float z, float rotationY)
+        {
+            MainThread.Assert("SpawnEntity");
+            var entity = GameManager.server.CreateEntity(prefab, new Vector3(x, y, z), Quaternion.Euler(0f, rotationY, 0f), true)
+                ?? throw new ArgumentException("Prefab '" + prefab + "' is not an entity or does not exist");
+            entity.EnableSaving(false);
+            entity.Spawn();
+            return entity.net?.ID.Value ?? 0;
+        }
+
+        /// <inheritdoc />
+        public bool KillEntity(ulong netId)
+        {
+            MainThread.Assert("KillEntity");
+            var e = Find(netId);
+            if (e == null || e.IsDestroyed)
+            {
+                return false;
+            }
+            e.Kill();
+            return true;
+        }
+
+        /// <inheritdoc />
+        public IReadOnlyList<BRMonument> Monuments()
+        {
+            MainThread.Assert("Monuments");
+            var list = new List<BRMonument>();
+            var monuments = TerrainMeta.Path != null ? MonumentsField?.GetValue(TerrainMeta.Path) as List<MonumentInfo> : null;
+            if (monuments == null)
+            {
+                return list;
+            }
+            foreach (var m in monuments)
+            {
+                if (m == null)
+                {
+                    continue;
+                }
+                var t = m.transform;
+                list.Add(new BRMonument
+                {
+                    Name = m.name ?? string.Empty,
+                    Display = m.displayPhrase?.english ?? string.Empty,
+                    X = t.position.x,
+                    Y = t.position.y,
+                    Z = t.position.z,
+                    RotationY = t.rotation.eulerAngles.y
+                });
+            }
+            return list;
+        }
+
+        /// <inheritdoc />
+        public BRPlayerState? PlayerState(ulong steamId)
+        {
+            MainThread.Assert("PlayerState");
+            var bp = BasePlayer.FindByID(steamId);
+            if (bp == null || !bp.IsConnected)
+            {
+                return null;
+            }
+            var pos = bp.transform.position;
+            return new BRPlayerState
+            {
+                X = pos.x,
+                Y = pos.y,
+                Z = pos.z,
+                Alive = !bp.IsDead(),
+                AuthLevel = (int)(bp.net?.connection?.authLevel ?? 0)
+            };
+        }
+
+        /// <inheritdoc />
+        public IReadOnlyList<BREntityInfo> FindEntities(float x, float y, float z, float radius)
+        {
+            MainThread.Assert("FindEntities");
+            var center = new Vector3(x, y, z);
+            var r2 = radius * radius;
+            var list = new List<BREntityInfo>();
+            foreach (var n in BaseNetworkable.serverEntities)
+            {
+                // Real players are never returned; NPCs (shopkeepers, scientists) are BasePlayer subclasses and are.
+                if (!(n is BaseEntity e) || e.IsDestroyed || e.net == null || (e is BasePlayer bp && !bp.IsNpc))
+                {
+                    continue;
+                }
+                var pos = e.transform.position;
+                if ((pos - center).sqrMagnitude > r2)
+                {
+                    continue;
+                }
+                list.Add(new BREntityInfo
+                {
+                    NetId = e.net.ID.Value,
+                    Prefab = e.PrefabName ?? string.Empty,
+                    OwnerId = e.OwnerID,
+                    X = pos.x,
+                    Y = pos.y,
+                    Z = pos.z
+                });
+            }
+            return list;
+        }
+
+        /// <inheritdoc />
+        public float TerrainHeight(float x, float z)
+        {
+            MainThread.Assert("TerrainHeight");
+            var map = TerrainMeta.HeightMap ?? throw new InvalidOperationException("Terrain is not loaded");
+            return map.GetHeight(new Vector3(x, 0f, z));
+        }
+
+        /// <inheritdoc />
+        public int GetAuthLevel(ulong steamId)
+        {
+            MainThread.Assert("GetAuthLevel");
+            switch (ServerUsers.Get(steamId)?.group ?? ServerUsers.UserGroup.None)
+            {
+                case ServerUsers.UserGroup.Owner: return 2;
+                case ServerUsers.UserGroup.Moderator: return 1;
+                default: return 0;
+            }
+        }
+
+        /// <inheritdoc />
+        public void SetAuthLevel(ulong steamId, string name, int level)
+        {
+            MainThread.Assert("SetAuthLevel");
+            if (steamId < 70000000000000000UL)
+            {
+                throw new ArgumentException("Not a 64-bit SteamID: " + steamId);
+            }
+            if (level < 0 || level > 2)
+            {
+                throw new ArgumentException("level must be 0, 1 or 2");
+            }
+            var current = ServerUsers.Get(steamId)?.group ?? ServerUsers.UserGroup.None;
+            if (current == ServerUsers.UserGroup.Banned)
+            {
+                throw new InvalidOperationException("Player is banned in users.cfg; unban first");
+            }
+            if (level == 0)
+            {
+                if (current == ServerUsers.UserGroup.Owner || current == ServerUsers.UserGroup.Moderator)
+                {
+                    ServerUsers.Remove(steamId);
+                }
+            }
+            else
+            {
+                var group = level == 2 ? ServerUsers.UserGroup.Owner : ServerUsers.UserGroup.Moderator;
+                ServerUsers.Set(steamId, group, string.IsNullOrEmpty(name) ? "unnamed" : name, "set from BetterRusted admin panel", -1L);
+            }
+            ServerUsers.Save();
+            var bp = BasePlayer.FindByID(steamId);
+            if (bp != null && bp.net?.connection != null)
+            {
+                bp.SetPlayerFlag(BasePlayer.PlayerFlags.IsAdmin, level > 0);
+                bp.net.connection.authLevel = (uint)level;
+                bp.SendNetworkUpdate();
+            }
+        }
+
+        private static void SendRpc(BaseEntity entity, RpcTarget target, string arg)
+        {
+            var m = ClientRpcString ?? throw new InvalidOperationException("BaseEntity.ClientRPC(RpcTarget, string) not found in this game build");
+            m.Invoke(entity, new object[] { target, arg });
+        }
+
+        private static BasePlayer OnlinePlayer(ulong steamId)
+        {
+            var bp = BasePlayer.FindByID(steamId);
+            if (bp == null || !bp.IsConnected || bp.net?.connection == null)
+            {
+                throw new InvalidOperationException("Player " + steamId + " is not connected");
+            }
+            return bp;
+        }
+
+        internal static BaseNetworkable? Find(ulong netId)
+        {
+            var hook = HookEntity;
+            if (hook != null && hook.net != null && hook.net.ID.Value == netId)
+            {
+                return hook;
+            }
+            return BaseNetworkable.serverEntities.Find(new NetworkableId(netId));
+        }
+
+        private static ItemContainer? Inventory(ulong netId) => Find(netId) switch
+        {
+            StorageContainer sc => sc.inventory,
+            DroppedItemContainer dc => dc.inventory,
+            _ => null
+        };
+    }
+}

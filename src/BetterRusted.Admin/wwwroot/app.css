@@ -141,3 +141,5 @@ dialog::backdrop { background: rgba(0, 0, 0, .55); }
   .nav a.active { border-bottom-color: var(--accent); }
   .main { padding: 16px; }
 }
+
+.chat-prefix { font-weight: 600; padding: 0 6px; border: 1px solid var(--border, #333); border-radius: 4px; }

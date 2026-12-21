@@ -17,6 +17,11 @@
  *    on the main thread (from inside an export or callback); called from another thread they return
  *    BR_ERR_WRONG_THREAD. log is safe from any thread.
  *  - A crash inside a native plugin terminates the game server. The host cannot isolate it.
+ *
+ * Revisions (BR_API_VERSION stays 1; members are only appended, so check struct_size before using newer ones):
+ *  - 1.0: br_hook_args 104 bytes, br_host_api 104 bytes.
+ *  - 1.1: hooks 12-16; br_hook_args gains amount/kind (120 bytes); br_host_api gains hook outputs, config, groups,
+ *         items, CUI, containers, entities, monuments, player state, terrain height and entity search (232 bytes). BR_HOST_API_SIZE_1_1 tells them apart.
  */
 #ifndef BETTERRUSTED_API_H
 #define BETTERRUSTED_API_H
@@ -72,8 +77,40 @@ typedef enum br_hook_id {
     BR_HOOK_CONSOLE_COMMAND = 8,     /* steam_id = caller or 0 for server, text = full command line. Cancellable: blocks it. */
     BR_HOOK_ENTITY_SPAWNED = 9,      /* entity_net_id, entity_prefab, x, y, z */
     BR_HOOK_ENTITY_KILLED = 10,      /* entity_net_id, entity_prefab, x, y, z */
-    BR_HOOK_PLAYER_DEATH = 11        /* steam_id = victim, other_steam_id = attacker or 0, text = weapon. Cancellable: prevents death. */
+    BR_HOOK_PLAYER_DEATH = 11,       /* steam_id = victim, other_steam_id = attacker or 0, text = weapon. Cancellable: prevents death. */
+    /* 1.1 */
+    BR_HOOK_PLAYER_CHAT_FORMAT = 12, /* steam_id, player_name = escaped display name, text = escaped message, channel.
+                                        Outputs: hook_set_string(BR_FIELD_PLAYER_NAME | BR_FIELD_NAME_COLOR | BR_FIELD_TEXT); rich text allowed. */
+    BR_HOOK_GATHER = 13,             /* steam_id, player_name, text = item shortname, entity_net_id/entity_prefab = source, amount,
+                                        kind = br_gather_kind. Output: hook_set_amount (0 gives nothing). Hot path. */
+    BR_HOOK_LOOT_SPAWNED = 14,       /* entity_net_id, entity_prefab, x, y, z: a loot container was filled. Use container_* on it. */
+    BR_HOOK_PLAYER_RESPAWNED = 15,   /* steam_id, player_name: after the game gave its default items. */
+    BR_HOOK_WORLD_PREFAB = 16        /* entity_prefab = prefab path, text = category, x, y, z, during world load.
+                                        Cancellable: the prefab is not spawned (removes monuments). Plugins load before the world. */
 } br_hook_id;
+
+/* String outputs a hook subscriber can set with hook_set_string. */
+typedef enum br_hook_field {
+    BR_FIELD_TEXT = 1,               /* PLAYER_CHAT: replaces the message. PLAYER_CHAT_FORMAT: message as shown. */
+    BR_FIELD_PLAYER_NAME = 2,        /* PLAYER_CHAT_FORMAT: name as shown (rich text). */
+    BR_FIELD_NAME_COLOR = 3          /* PLAYER_CHAT_FORMAT: #RRGGBB applied to the whole name. */
+} br_hook_field;
+
+typedef enum br_gather_kind {
+    BR_GATHER_DISPENSER = 0,         /* hitting trees, ore, corpses */
+    BR_GATHER_BONUS = 1,             /* finishing a tree or node */
+    BR_GATHER_PICKUP = 2             /* picking up hemp, stones, mushrooms, wood piles */
+} br_gather_kind;
+
+typedef enum br_item_container {
+    BR_CONTAINER_MAIN = 0,
+    BR_CONTAINER_BELT = 1,
+    BR_CONTAINER_WEAR = 2
+} br_item_container;
+
+/* Non-negative results of give_item and container_add besides BR_OK. */
+#define BR_ITEM_DROPPED 1            /* give_item: inventory full, item dropped at the player's feet */
+#define BR_CONTAINER_FULL 1          /* container_add: nothing added */
 
 typedef enum br_hook_result {
     BR_HOOK_CONTINUE = 0,
@@ -114,6 +151,10 @@ typedef struct br_hook_args {
     float y;
     float z;
     uint32_t reserved1;
+    /* 1.1 (present when struct_size >= 120) */
+    int64_t amount;           /* BR_HOOK_GATHER */
+    int32_t kind;             /* BR_HOOK_GATHER: br_gather_kind */
+    uint32_t reserved2;
 } br_hook_args;
 
 /*
@@ -169,7 +210,69 @@ typedef struct br_host_api {
 
     /* Releases a host-allocated buffer and zeroes it. Safe to call on an already-released (zeroed) buffer. */
     void (BR_CALL* free_buffer)(br_buffer* buffer);
+
+    /* ---- 1.1 (present when struct_size >= BR_HOST_API_SIZE_1_1) ----
+       Functions filling a br_buffer return JSON; release it with free_buffer. Game functions return BR_ERR_UNAVAILABLE
+       without a game, BR_ERR_NOT_FOUND for an offline player or unknown entity, BR_ERR_INVALID_ARGUMENT for unknown items. */
+
+    /* Sets a string output of the hook being dispatched (br_hook_field). Only inside br_plugin_on_hook. */
+    int32_t (BR_CALL* hook_set_string)(br_plugin_handle self, int32_t field, const char* text, size_t len);
+
+    /* Sets the amount output of the hook being dispatched (BR_HOOK_GATHER). Only inside br_plugin_on_hook. */
+    int32_t (BR_CALL* hook_set_amount)(br_plugin_handle self, int64_t amount);
+
+    /* Loads betterrusted/config/plugins/<Name>.json (edited in the admin panel). Keys missing in the file are filled from
+       defaults_json (a JSON object) and written back. *out receives the merged object. A malformed file is not overwritten:
+       BR_ERR_INVALID_ARGUMENT is returned and the error is logged. */
+    int32_t (BR_CALL* config_load)(br_plugin_handle self, const char* defaults_json, size_t len, br_buffer* out);
+
+    /* Groups of a player, highest rank first: JSON array of {"name","title","rank","chatPrefix","chatColor"}. Includes "default". */
+    int32_t (BR_CALL* player_groups)(br_plugin_handle self, uint64_t steam_id, br_buffer* out);
+
+    /* Gives an item to a connected player. skin 0 for none. Returns BR_OK, BR_ITEM_DROPPED, or an error. */
+    int32_t (BR_CALL* give_item)(br_plugin_handle self, uint64_t steam_id, const char* shortname, size_t len, int32_t amount,
+                                 uint64_t skin, int32_t container);
+
+    /* Sends CUI (the JSON array accepted by the client's AddUI) to a connected player. Button commands run as console
+       commands of that player, so register them with register_command(is_chat = 0). */
+    int32_t (BR_CALL* cui_add)(br_plugin_handle self, uint64_t steam_id, const char* json, size_t len);
+
+    /* Destroys a CUI element (and its children) by name on a connected player. */
+    int32_t (BR_CALL* cui_destroy)(br_plugin_handle self, uint64_t steam_id, const char* name, size_t len);
+
+    /* Items in an entity's container: JSON array of {"slot","item","amount","category","maxStack","skin"}. */
+    int32_t (BR_CALL* container_items)(br_plugin_handle self, uint64_t net_id, br_buffer* out);
+
+    /* Sets the stack size in a slot (clamped to max stack); 0 removes the item. */
+    int32_t (BR_CALL* container_set_amount)(br_plugin_handle self, uint64_t net_id, int32_t slot, int32_t amount);
+
+    /* Adds an item to an entity's container. Returns BR_OK or BR_CONTAINER_FULL. */
+    int32_t (BR_CALL* container_add)(br_plugin_handle self, uint64_t net_id, const char* shortname, size_t len, int32_t amount);
+
+    /* Spawns a prefab at a position with a yaw in degrees. *out_net_id (may be NULL) receives its network id.
+       Spawned entities are not saved: spawn them again at every start (e.g. on BR_HOOK_SERVER_READY). */
+    int32_t (BR_CALL* spawn_entity)(br_plugin_handle self, const char* prefab, size_t len, float x, float y, float z, float rot_y,
+                                    uint64_t* out_net_id);
+
+    /* Destroys an entity. */
+    int32_t (BR_CALL* kill_entity)(br_plugin_handle self, uint64_t net_id);
+
+    /* Monuments of the map: JSON array of {"name" (prefab path),"display","x","y","z","rotY"}. Valid after BR_HOOK_SERVER_INIT. */
+    int32_t (BR_CALL* monuments)(br_plugin_handle self, br_buffer* out);
+
+    /* Live state of a connected player: JSON {"x","y","z","alive","authLevel"}. */
+    int32_t (BR_CALL* player_state)(br_plugin_handle self, uint64_t steam_id, br_buffer* out);
+
+    /* Terrain height at (x, z); sea level is 0. */
+    int32_t (BR_CALL* terrain_height)(br_plugin_handle self, float x, float z, float* out_y);
+
+    /* Networked entities (real players excluded, NPCs included) within radius metres (at most 2000): JSON array of
+       {"id","prefab","owner" (SteamID, 0 for map entities),"x","y","z"}. */
+    int32_t (BR_CALL* entities_in_radius)(br_plugin_handle self, float x, float y, float z, float radius, br_buffer* out);
 } br_host_api;
+
+#define BR_HOST_API_SIZE_1_0 (offsetof(br_host_api, free_buffer) + sizeof(void*))
+#define BR_HOST_API_SIZE_1_1 (offsetof(br_host_api, entities_in_radius) + sizeof(void*))
 
 /* Static plugin metadata returned by br_plugin_info. */
 typedef struct br_plugin_meta {

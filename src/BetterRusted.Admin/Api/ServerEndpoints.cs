@@ -116,6 +116,8 @@ namespace BetterRusted.Admin.Api
                     ["title"] = g.Title,
                     ["rank"] = g.Rank,
                     ["parent"] = g.Parent,
+                    ["chatPrefix"] = g.ChatPrefix,
+                    ["chatColor"] = g.ChatColor,
                     ["permissions"] = perms.GroupPermissions(g.Name),
                     ["effective"] = perms.EffectiveGroupPermissions(g.Name),
                     ["members"] = perms.GroupMembers(g.Name).Count,
@@ -181,9 +183,19 @@ namespace BetterRusted.Admin.Api
             var title = ctx.OptionalString("title", 64, name);
             var rank = ctx.Body().GetInt("rank", 0);
             var parent = ctx.OptionalString("parent", 32);
-            BRServices.Permissions.SaveGroup(new BRGroup(name, title.Length == 0 ? name : title, rank, parent.Length == 0 ? null : parent));
+            var chatPrefix = ctx.OptionalString("chatPrefix", 32).Trim();
+            var chatColor = ctx.OptionalString("chatColor", 7).Trim();
+            if (!BRGroup.IsValidColor(chatColor))
+            {
+                throw ApiException.BadRequest("chatColor must be #RGB or #RRGGBB");
+            }
+            BRServices.Permissions.SaveGroup(new BRGroup(name, title.Length == 0 ? name : title, rank, parent.Length == 0 ? null : parent,
+                chatPrefix, chatColor));
             ctx.AuditTarget = name;
-            ctx.AuditPayload = new JsonObject { ["title"] = title, ["rank"] = rank, ["parent"] = parent };
+            ctx.AuditPayload = new JsonObject
+            {
+                ["title"] = title, ["rank"] = rank, ["parent"] = parent, ["chatPrefix"] = chatPrefix, ["chatColor"] = chatColor
+            };
         }
 
         private static void MapPlugins(ApiRouter router, AdminServices s)

@@ -88,6 +88,7 @@ namespace BetterRusted.Bootstrap
             if (game != null)
             {
                 BRServices.Game = game;
+                BRServices.World = game as IGameWorld;
             }
             BRLog.Info(Tag, "BetterRusted " + typeof(BRHost).Assembly.GetName().Version + " starting in " + paths.Root);
 

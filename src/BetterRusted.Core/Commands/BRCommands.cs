@@ -140,6 +140,9 @@ namespace BetterRusted.Commands
         }
 
         /// <summary>Handles a console command. Returns true when it matched a registered command.</summary>
+        public bool HasConsole(string commandName) => _console.ContainsKey(commandName);
+
+        /// <summary>Runs a registered console command. Returns false when no such command is registered.</summary>
         public bool TryDispatchConsole(string commandName, string[] args, BRPlayer? caller, BRCommandSource source, Action<string> reply)
         {
             if (!_console.TryGetValue(commandName, out var cmd))

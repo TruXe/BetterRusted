@@ -6,7 +6,9 @@ using System.Threading.Tasks;
 using BetterRusted.Commands;
 using BetterRusted.Game;
 using BetterRusted.Hooks;
+using BetterRusted.Json;
 using BetterRusted.Logging;
+using BetterRusted.Storage;
 using BetterRusted.Permissions;
 using BetterRusted.Threading;
 
@@ -37,6 +39,41 @@ namespace BetterRusted.Native
         private static readonly Interop.KvSetFn KvSetDelegate = KvSet;
         private static readonly Interop.KvDeleteFn KvDeleteDelegate = KvDelete;
         private static readonly Interop.FreeBufferFn FreeBufferDelegate = FreeBuffer;
+        private static readonly Interop.HookSetStringFn HookSetStringDelegate = HookSetString;
+        private static readonly Interop.HookSetAmountFn HookSetAmountDelegate = HookSetAmount;
+        private static readonly Interop.StringOutFn ConfigLoadDelegate = ConfigLoad;
+        private static readonly Interop.IdOutFn PlayerGroupsDelegate = PlayerGroups;
+        private static readonly Interop.GiveItemFn GiveItemDelegate = GiveItem;
+        private static readonly Interop.IdStringFn CuiAddDelegate = CuiAdd;
+        private static readonly Interop.IdStringFn CuiDestroyDelegate = CuiDestroy;
+        private static readonly Interop.IdOutFn ContainerItemsDelegate = ContainerItems;
+        private static readonly Interop.ContainerSetAmountFn ContainerSetAmountDelegate = ContainerSetAmount;
+        private static readonly Interop.ContainerAddFn ContainerAddDelegate = ContainerAdd;
+        private static readonly Interop.SpawnEntityFn SpawnEntityDelegate = SpawnEntity;
+        private static readonly Interop.IdFn KillEntityDelegate = KillEntity;
+        private static readonly Interop.OutFn MonumentsDelegate = Monuments;
+        private static readonly Interop.IdOutFn PlayerStateDelegate = PlayerState;
+        private static readonly Interop.TerrainHeightFn TerrainHeightDelegate = TerrainHeight;
+        private static readonly Interop.EntitiesInRadiusFn EntitiesInRadiusDelegate = EntitiesInRadius;
+
+        /// <summary>Outputs a plugin may set while one hook call is dispatched to it.</summary>
+        internal sealed class HookOutputs
+        {
+            public HookOutputs(int hook)
+            {
+                Hook = hook;
+            }
+
+            public int Hook { get; }
+            public string? Text;
+            public string? Name;
+            public string? NameColor;
+            public long? Amount;
+        }
+
+        // The hook call in progress (main thread only): which plugin may set outputs, and where they go.
+        private static NativePlugin? _hookPlugin;
+        private static HookOutputs? _hookOutputs;
 
         /// <summary>Pointer to the immutable host table, created on first use and never freed.</summary>
         public static IntPtr Table
@@ -62,7 +99,23 @@ namespace BetterRusted.Native
                     KvGet = Marshal.GetFunctionPointerForDelegate(KvGetDelegate),
                     KvSet = Marshal.GetFunctionPointerForDelegate(KvSetDelegate),
                     KvDelete = Marshal.GetFunctionPointerForDelegate(KvDeleteDelegate),
-                    FreeBuffer = Marshal.GetFunctionPointerForDelegate(FreeBufferDelegate)
+                    FreeBuffer = Marshal.GetFunctionPointerForDelegate(FreeBufferDelegate),
+                    HookSetString = Marshal.GetFunctionPointerForDelegate(HookSetStringDelegate),
+                    HookSetAmount = Marshal.GetFunctionPointerForDelegate(HookSetAmountDelegate),
+                    ConfigLoad = Marshal.GetFunctionPointerForDelegate(ConfigLoadDelegate),
+                    PlayerGroups = Marshal.GetFunctionPointerForDelegate(PlayerGroupsDelegate),
+                    GiveItem = Marshal.GetFunctionPointerForDelegate(GiveItemDelegate),
+                    CuiAdd = Marshal.GetFunctionPointerForDelegate(CuiAddDelegate),
+                    CuiDestroy = Marshal.GetFunctionPointerForDelegate(CuiDestroyDelegate),
+                    ContainerItems = Marshal.GetFunctionPointerForDelegate(ContainerItemsDelegate),
+                    ContainerSetAmount = Marshal.GetFunctionPointerForDelegate(ContainerSetAmountDelegate),
+                    ContainerAdd = Marshal.GetFunctionPointerForDelegate(ContainerAddDelegate),
+                    SpawnEntity = Marshal.GetFunctionPointerForDelegate(SpawnEntityDelegate),
+                    KillEntity = Marshal.GetFunctionPointerForDelegate(KillEntityDelegate),
+                    Monuments = Marshal.GetFunctionPointerForDelegate(MonumentsDelegate),
+                    PlayerState = Marshal.GetFunctionPointerForDelegate(PlayerStateDelegate),
+                    TerrainHeight = Marshal.GetFunctionPointerForDelegate(TerrainHeightDelegate),
+                    EntitiesInRadius = Marshal.GetFunctionPointerForDelegate(EntitiesInRadiusDelegate)
                 };
                 var mem = Marshal.AllocHGlobal(Marshal.SizeOf<Interop.BrHostApi>());
                 Marshal.StructureToPtr(api, mem, false);
@@ -93,7 +146,8 @@ namespace BetterRusted.Native
 
         /// <summary>Calls br_plugin_on_hook with arguments marshalled for the duration of the call.</summary>
         public static unsafe BRHookResult Dispatch(NativePlugin plugin, int hook, ulong steamId, string? playerName, string? text, int channel,
-            ulong otherSteamId, ulong entityNetId, string? prefab, float x, float y, float z)
+            ulong otherSteamId, ulong entityNetId, string? prefab, float x, float y, float z, long amount = 0, int kind = 0,
+            HookOutputs? outputs = null)
         {
             var onHook = plugin.OnHook;
             if (onHook == null || !plugin.IsLoaded)
@@ -121,9 +175,23 @@ namespace BetterRusted.Native
                     EntityPrefab = new Interop.BrString { Data = (IntPtr)pPrefab, Len = (UIntPtr)prefabBytes.Length },
                     X = x,
                     Y = y,
-                    Z = z
+                    Z = z,
+                    Amount = amount,
+                    Kind = kind
                 };
-                result = onHook((IntPtr)(&args));
+                var prevPlugin = _hookPlugin;
+                var prevOutputs = _hookOutputs;
+                _hookPlugin = plugin;
+                _hookOutputs = outputs;
+                try
+                {
+                    result = onHook((IntPtr)(&args));
+                }
+                finally
+                {
+                    _hookPlugin = prevPlugin;
+                    _hookOutputs = prevOutputs;
+                }
             }
             return result == 1 ? BRHookResult.Cancel : BRHookResult.Continue;
         }
@@ -299,7 +367,16 @@ namespace BetterRusted.Native
                         reg = BRHooks.PlayerDisconnected.Subscribe(ctx, (pl, why) => Dispatch(p, 6, pl.SteamId, pl.Name, why, 0, 0, 0, null, 0, 0, 0), priority);
                         break;
                     case 7:
-                        reg = BRHooks.PlayerChat.Subscribe(ctx, (pl, text, ch) => Dispatch(p, 7, pl.SteamId, pl.Name, text, (int)ch, 0, 0, null, 0, 0, 0), priority);
+                        reg = BRHooks.PlayerChat.Subscribe(ctx, (pl, text, ch) =>
+                        {
+                            var o = new HookOutputs(7);
+                            var r = Dispatch(p, 7, pl.SteamId, pl.Name, text, (int)ch, 0, 0, null, 0, 0, 0, 0, 0, o);
+                            if (r.Action == BRHookAction.Cancel)
+                            {
+                                return r;
+                            }
+                            return o.Text != null ? BRHookResult.Override(o.Text) : BRHookResult.Continue;
+                        }, priority);
                         break;
                     case 8:
                         reg = BRHooks.ConsoleCommand.Subscribe(ctx, c => Dispatch(p, 8, c.Caller?.SteamId ?? 0, c.Caller?.Name, c.FullText, 0, 0, 0, null, 0, 0, 0), priority);
@@ -313,6 +390,48 @@ namespace BetterRusted.Native
                     case 11:
                         reg = BRHooks.PlayerDeath.Subscribe(ctx,
                             (v, d) => Dispatch(p, 11, v.SteamId, v.Name, d.Weapon, 0, d.Attacker?.SteamId ?? 0, 0, null, 0, 0, 0), priority);
+                        break;
+                    case 12:
+                        reg = BRHooks.PlayerChatFormat.Subscribe(ctx, f =>
+                        {
+                            var o = new HookOutputs(12);
+                            Dispatch(p, 12, f.Player.SteamId, f.Name, f.Message, (int)f.Channel, 0, 0, null, 0, 0, 0, 0, 0, o);
+                            if (o.Text != null)
+                            {
+                                f.Message = o.Text;
+                            }
+                            if (o.Name != null)
+                            {
+                                f.Name = o.Name;
+                            }
+                            if (o.NameColor != null)
+                            {
+                                f.NameColor = o.NameColor;
+                            }
+                            return BRHookResult.Continue;
+                        }, priority);
+                        break;
+                    case 13:
+                        reg = BRHooks.GatherItem.Subscribe(ctx, g =>
+                        {
+                            var o = new HookOutputs(13);
+                            Dispatch(p, 13, g.Player?.SteamId ?? 0, g.Player?.Name, g.Item, 0, 0, g.SourceNetId, g.SourcePrefab, 0, 0, 0,
+                                g.Amount, (int)g.Kind, o);
+                            if (o.Amount.HasValue)
+                            {
+                                g.Amount = (int)Math.Max(0, Math.Min(int.MaxValue, o.Amount.Value));
+                            }
+                            return BRHookResult.Continue;
+                        }, priority);
+                        break;
+                    case 14:
+                        reg = BRHooks.LootSpawned.Subscribe(ctx, e => Dispatch(p, 14, 0, null, null, 0, 0, e.NetId, e.PrefabName, e.X, e.Y, e.Z), priority);
+                        break;
+                    case 15:
+                        reg = BRHooks.PlayerRespawned.Subscribe(ctx, pl => Dispatch(p, 15, pl.SteamId, pl.Name, null, 0, 0, 0, null, 0, 0, 0), priority);
+                        break;
+                    case 16:
+                        reg = BRHooks.WorldPrefabSpawn.Subscribe(ctx, w => Dispatch(p, 16, 0, null, w.Category, 0, 0, 0, w.Path, w.X, w.Y, w.Z), priority);
                         break;
                     default:
                         return Interop.ErrInvalidArgument;
@@ -491,6 +610,409 @@ namespace BetterRusted.Native
                 });
             }
             return Interop.Ok;
+        }
+
+        // ---- 1.1 ----
+
+        private static int HookSetString(ulong self, int field, IntPtr text, UIntPtr len)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            var o = _hookOutputs;
+            if (o == null || !ReferenceEquals(_hookPlugin, p))
+            {
+                return Interop.ErrNotFound;
+            }
+            if (!Interop.TryReadString(text, len, 4096, out var s))
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            switch (field)
+            {
+                case 1 when o.Hook == 7 || o.Hook == 12:
+                    o.Text = s;
+                    return Interop.Ok;
+                case 2 when o.Hook == 12:
+                    o.Name = s;
+                    return Interop.Ok;
+                case 3 when o.Hook == 12:
+                    if (!Permissions.BRGroup.IsValidColor(s) || s.Length == 0)
+                    {
+                        return Interop.ErrInvalidArgument;
+                    }
+                    o.NameColor = s;
+                    return Interop.Ok;
+                default:
+                    return Interop.ErrInvalidArgument;
+            }
+        }
+
+        private static int HookSetAmount(ulong self, long amount)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            var o = _hookOutputs;
+            if (o == null || !ReferenceEquals(_hookPlugin, p))
+            {
+                return Interop.ErrNotFound;
+            }
+            if (o.Hook != 13)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            o.Amount = amount;
+            return Interop.Ok;
+        }
+
+        private static int ConfigLoad(ulong self, IntPtr defaults, UIntPtr len, IntPtr outBuffer)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (outBuffer == IntPtr.Zero || !Interop.TryReadString(defaults, len, Interop.MaxValueBytes, out var json))
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return Guard(() =>
+            {
+                JsonObject defaultsObj;
+                try
+                {
+                    defaultsObj = json.Length == 0 ? new JsonObject() : BRJson.ParseObject(json);
+                }
+                catch (JsonParseException ex)
+                {
+                    BRLog.Error(p.Info.Name, "config_load: defaults are not a JSON object: " + ex.Message);
+                    return Interop.ErrInvalidArgument;
+                }
+                var cfg = new BRPluginConfig(BRServices.Paths.PluginConfigDir, p.Info.Name);
+                try
+                {
+                    WriteBuffer(outBuffer, BRJson.Serialize(cfg.Load(defaultsObj)));
+                }
+                catch (JsonParseException ex)
+                {
+                    BRLog.Error(p.Info.Name, "Config file " + cfg.FilePath + " is not valid JSON; fix it in the admin panel: " + ex.Message);
+                    return Interop.ErrInvalidArgument;
+                }
+                return Interop.Ok;
+            }, p, "config_load");
+        }
+
+        private static int PlayerGroups(ulong self, ulong steamId, IntPtr outBuffer)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (outBuffer == IntPtr.Zero)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return Guard(() =>
+            {
+                var perms = BRServices.Permissions;
+                var names = new HashSet<string>(perms.PlayerGroups(steamId), StringComparer.Ordinal) { Permissions.BRPermissionService.DefaultGroup };
+                var list = new List<object?>();
+                foreach (var g in perms.Groups())
+                {
+                    if (names.Contains(g.Name))
+                    {
+                        list.Add(new JsonObject
+                        {
+                            ["name"] = g.Name,
+                            ["title"] = g.Title,
+                            ["rank"] = g.Rank,
+                            ["chatPrefix"] = g.ChatPrefix,
+                            ["chatColor"] = g.ChatColor
+                        });
+                    }
+                }
+                WriteBuffer(outBuffer, BRJson.Serialize(list));
+                return Interop.Ok;
+            }, p, "player_groups");
+        }
+
+        private static int GiveItem(ulong self, ulong steamId, IntPtr shortname, UIntPtr len, int amount, ulong skin, int container)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (!Interop.TryReadString(shortname, len, 64, out var item) || item.Length == 0 || amount < 1 || container < 0 || container > 2)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "give_item", w => w.GiveItem(steamId, item, amount, skin, (BRItemContainer)container) ? Interop.Ok : 1);
+        }
+
+        private static int CuiAdd(ulong self, ulong steamId, IntPtr json, UIntPtr len)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (!Interop.TryReadString(json, len, Interop.MaxValueBytes, out var s) || s.Length == 0)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "cui_add", w =>
+            {
+                w.CuiAdd(steamId, s);
+                return Interop.Ok;
+            });
+        }
+
+        private static int CuiDestroy(ulong self, ulong steamId, IntPtr name, UIntPtr len)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (!Interop.TryReadString(name, len, 256, out var s) || s.Length == 0)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "cui_destroy", w =>
+            {
+                w.CuiDestroy(steamId, s);
+                return Interop.Ok;
+            });
+        }
+
+        private static int ContainerItems(ulong self, ulong netId, IntPtr outBuffer)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (outBuffer == IntPtr.Zero)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "container_items", w =>
+            {
+                var items = w.GetContainerItems(netId);
+                if (items == null)
+                {
+                    return Interop.ErrNotFound;
+                }
+                var list = new List<object?>(items.Count);
+                foreach (var i in items)
+                {
+                    list.Add(new JsonObject
+                    {
+                        ["slot"] = i.Slot,
+                        ["item"] = i.Shortname,
+                        ["amount"] = i.Amount,
+                        ["category"] = i.Category,
+                        ["maxStack"] = i.MaxStack,
+                        ["skin"] = i.Skin
+                    });
+                }
+                WriteBuffer(outBuffer, BRJson.Serialize(list));
+                return Interop.Ok;
+            });
+        }
+
+        private static int ContainerSetAmount(ulong self, ulong netId, int slot, int amount)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (slot < 0)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "container_set_amount", w =>
+            {
+                w.SetContainerItemAmount(netId, slot, amount);
+                return Interop.Ok;
+            });
+        }
+
+        private static int ContainerAdd(ulong self, ulong netId, IntPtr shortname, UIntPtr len, int amount)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (!Interop.TryReadString(shortname, len, 64, out var item) || item.Length == 0 || amount < 1)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "container_add", w => w.AddContainerItem(netId, item, amount) ? Interop.Ok : 1);
+        }
+
+        private static int SpawnEntity(ulong self, IntPtr prefab, UIntPtr len, float x, float y, float z, float rotY, IntPtr outNetId)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (!Interop.TryReadString(prefab, len, 512, out var path) || path.Length == 0 ||
+                float.IsNaN(x) || float.IsNaN(y) || float.IsNaN(z) || float.IsNaN(rotY))
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "spawn_entity", w =>
+            {
+                var id = w.SpawnEntity(path, x, y, z, rotY);
+                if (outNetId != IntPtr.Zero)
+                {
+                    Marshal.WriteInt64(outNetId, (long)id);
+                }
+                return Interop.Ok;
+            });
+        }
+
+        private static int KillEntity(ulong self, ulong netId)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            return World(p, "kill_entity", w => w.KillEntity(netId) ? Interop.Ok : Interop.ErrNotFound);
+        }
+
+        private static int Monuments(ulong self, IntPtr outBuffer)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (outBuffer == IntPtr.Zero)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "monuments", w =>
+            {
+                var list = new List<object?>();
+                foreach (var m in w.Monuments())
+                {
+                    list.Add(new JsonObject
+                    {
+                        ["name"] = m.Name,
+                        ["display"] = m.Display,
+                        ["x"] = m.X,
+                        ["y"] = m.Y,
+                        ["z"] = m.Z,
+                        ["rotY"] = m.RotationY
+                    });
+                }
+                WriteBuffer(outBuffer, BRJson.Serialize(list));
+                return Interop.Ok;
+            });
+        }
+
+        private static int PlayerState(ulong self, ulong steamId, IntPtr outBuffer)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (outBuffer == IntPtr.Zero)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "player_state", w =>
+            {
+                var st = w.PlayerState(steamId);
+                if (st == null)
+                {
+                    return Interop.ErrNotFound;
+                }
+                WriteBuffer(outBuffer, BRJson.Serialize(new JsonObject
+                {
+                    ["x"] = st.X,
+                    ["y"] = st.Y,
+                    ["z"] = st.Z,
+                    ["alive"] = st.Alive,
+                    ["authLevel"] = st.AuthLevel
+                }));
+                return Interop.Ok;
+            });
+        }
+
+        private static int TerrainHeight(ulong self, float x, float z, IntPtr outY)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (outY == IntPtr.Zero || float.IsNaN(x) || float.IsNaN(z))
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "terrain_height", w =>
+            {
+                var y = w.TerrainHeight(x, z);
+                Marshal.WriteInt32(outY, BitConverter.ToInt32(BitConverter.GetBytes(y), 0));
+                return Interop.Ok;
+            });
+        }
+
+        private static int EntitiesInRadius(ulong self, float x, float y, float z, float radius, IntPtr outBuffer)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (outBuffer == IntPtr.Zero || float.IsNaN(x) || float.IsNaN(y) || float.IsNaN(z) || !(radius > 0) || radius > 2000)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "entities_in_radius", w =>
+            {
+                var list = new List<object?>();
+                foreach (var e in w.FindEntities(x, y, z, radius))
+                {
+                    list.Add(new JsonObject
+                    {
+                        ["id"] = e.NetId,
+                        ["prefab"] = e.Prefab,
+                        ["owner"] = e.OwnerId,
+                        ["x"] = e.X,
+                        ["y"] = e.Y,
+                        ["z"] = e.Z
+                    });
+                }
+                WriteBuffer(outBuffer, BRJson.Serialize(list));
+                return Interop.Ok;
+            });
+        }
+
+        /// <summary>Runs a game-world call, mapping offline players to NOT_FOUND and bad items or prefabs to INVALID_ARGUMENT.</summary>
+        private static int World(NativePlugin p, string operation, Func<IGameWorld, int> body)
+        {
+            var world = BRServices.World;
+            if (world == null)
+            {
+                return Interop.ErrUnavailable;
+            }
+            return Guard(() =>
+            {
+                try
+                {
+                    return body(world);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    BRLog.Debug(p.Info.Name, operation + ": " + ex.Message);
+                    return Interop.ErrNotFound;
+                }
+                catch (ArgumentException ex)
+                {
+                    BRLog.Warning(p.Info.Name, operation + ": " + ex.Message);
+                    return Interop.ErrInvalidArgument;
+                }
+            }, p, operation);
         }
 
         private static void WriteBuffer(IntPtr outBuffer, string text)

@@ -1,0 +1,21 @@
+# BetterRusted C++ plugins
+
+Native plugins for BetterRusted (ABI 1.1). Build all of them with MSVC, GCC or Clang:
+
+```bash
+cmake -S native/plugins -B build/plugins
+cmake --build build/plugins --config Release
+```
+
+Copy `build/plugins/out/*.dll` (or `*.so`) into `<server>/betterrusted/native/`; they load and reload while the server runs.
+Every plugin writes its config to `<server>/betterrusted/config/plugins/<Name>.json` on first load. Edit it in the admin
+panel (Plugins > Config) and press Reload.
+
+| Plugin | What it does | Commands |
+|---|---|---|
+| BetterChat | Shows group chat prefixes in front of names. Set a group's **Chat prefix** and **Prefix color** in the panel (Groups > Edit); changes apply to the next message. Optional name color from the group and message colors per group. | `betterchat.groups <steamid>` (console) |
+| BetterLoot | Server rates: `Rate` 2, 5, 100 ... for gathering, finishing bonus, pickups and stackable loot in crates and barrels, with per-item and per-category overrides. Weapons, attire and tools keep vanilla amounts by default. | `/rates`; `betterloot.setrate <n\|reset>` or `/setrate` (permission `betterloot.admin`) |
+| Kits | Kits with an in-game GUI, cooldowns and use limits (stored in MySQL) and per-kit permissions. Defaults: `starter` (everyone), `pvp` (`kits.pvp`), `build` (`kits.build`). Grant the permissions to a group in the panel. `AutoKit` gives a kit on every respawn. | `/kit`, `/kit <name>`, `/kit list`; `kits.reset <steamid>` (`kits.admin`) |
+| BetterMap | Removes monuments while the world loads (default: Bandit Camp; the Outpost stays) and adds Airwolf heli vendors next to ranches (`stables_a`; add `stables_b` for Large Barns). The pad goes on the flattest dry spot 35-70 m away unless `HeliVendors.Offsets` fixes it. Removals need a server restart. | `bettermap.monuments`, `bettermap.respawn` (console) |
+
+Removing Bandit Camp also removes its vanilla shops and the Airwolf vendor there; BetterMap's ranch vendors replace the latter.

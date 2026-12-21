@@ -53,6 +53,29 @@ namespace BetterRusted.Hooks
         public static readonly HookSlot<BRPlayer, BRDeathInfo> PlayerDeath = Add(new HookSlot<BRPlayer, BRDeathInfo>("OnBetterPlayerDeath", true,
             "Player about to die (victim, info). Cancel prevents the death."));
 
+        /// <summary>
+        /// A chat message that passed <see cref="PlayerChat"/> is about to be sent. Subscribers change the display name, name color or
+        /// message (rich text allowed); when anything changed the framework sends the message itself.
+        /// </summary>
+        public static readonly HookSlot<BRChatFormat> PlayerChatFormat = Add(new HookSlot<BRChatFormat>("OnBetterPlayerChatFormat", false,
+            "Chat message about to be sent (format). Change Name, NameColor or Message. Not cancellable."));
+
+        /// <summary>A player gains resources from gathering or picking up. Change Amount to scale it. Hot path.</summary>
+        public static readonly HookSlot<BRGatherInfo> GatherItem = Add(new HookSlot<BRGatherInfo>("OnBetterGatherItem", false,
+            "Resource gathered or picked up (info). Change Amount. Not cancellable. Hot path."));
+
+        /// <summary>A loot container was filled (at spawn or refresh). Hot path at server start.</summary>
+        public static readonly HookSlot<BREntity> LootSpawned = Add(new HookSlot<BREntity>("OnBetterLootSpawned", false,
+            "Loot container filled (entity). Not cancellable. Hot path at server start."));
+
+        /// <summary>A player respawned (after the game gave its default items).</summary>
+        public static readonly HookSlot<BRPlayer> PlayerRespawned = Add(new HookSlot<BRPlayer>("OnBetterPlayerRespawned", false,
+            "Player respawned. Not cancellable."));
+
+        /// <summary>A map prefab is about to spawn while the world loads. Cancel skips it (removes monuments).</summary>
+        public static readonly HookSlot<BRWorldPrefab> WorldPrefabSpawn = Add(new HookSlot<BRWorldPrefab>("OnBetterWorldPrefabSpawn", true,
+            "Map prefab about to spawn during world load. Cancel skips it."));
+
         /// <summary>A plugin finished loading.</summary>
         public static readonly HookSlot<string> PluginLoaded = Add(new HookSlot<string>("OnBetterPluginLoaded", false,
             "Plugin loaded (name). Not cancellable."));

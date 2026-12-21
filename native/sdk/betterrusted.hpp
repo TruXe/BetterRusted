@@ -30,8 +30,20 @@ enum class Hook : int32_t {
     ConsoleCommand = BR_HOOK_CONSOLE_COMMAND,
     EntitySpawned = BR_HOOK_ENTITY_SPAWNED,
     EntityKilled = BR_HOOK_ENTITY_KILLED,
-    PlayerDeath = BR_HOOK_PLAYER_DEATH
+    PlayerDeath = BR_HOOK_PLAYER_DEATH,
+    PlayerChatFormat = BR_HOOK_PLAYER_CHAT_FORMAT,
+    Gather = BR_HOOK_GATHER,
+    LootSpawned = BR_HOOK_LOOT_SPAWNED,
+    PlayerRespawned = BR_HOOK_PLAYER_RESPAWNED,
+    WorldPrefab = BR_HOOK_WORLD_PREFAB
 };
+
+enum class GatherKind : int32_t { Dispenser = BR_GATHER_DISPENSER, Bonus = BR_GATHER_BONUS, Pickup = BR_GATHER_PICKUP };
+
+enum class ItemContainer : int32_t { Main = BR_CONTAINER_MAIN, Belt = BR_CONTAINER_BELT, Wear = BR_CONTAINER_WEAR };
+
+// Result of Host::GiveItem.
+enum class GiveResult { Given, Dropped, Failed };
 
 enum class HookResult : int32_t { Continue = BR_HOOK_CONTINUE, Cancel = BR_HOOK_CANCEL };
 
@@ -55,6 +67,8 @@ public:
     float X() const noexcept { return raw_.x; }
     float Y() const noexcept { return raw_.y; }
     float Z() const noexcept { return raw_.z; }
+    int64_t Amount() const noexcept { return raw_.amount; }
+    GatherKind Kind() const noexcept { return static_cast<GatherKind>(raw_.kind); }
 
 private:
     const br_hook_args& raw_;
@@ -172,7 +186,111 @@ public:
         }
     }
 
+    // ---- ABI 1.1. JSON results are returned as text; parse them with any JSON library. ----
+
+    // Hook outputs: only inside OnHook, for the hooks documented in betterrusted_api.h.
+    bool SetHookText(std::string_view text) const noexcept { return SetHookString(BR_FIELD_TEXT, text); }
+    bool SetHookName(std::string_view name) const noexcept { return SetHookString(BR_FIELD_PLAYER_NAME, name); }
+    bool SetHookNameColor(std::string_view color) const noexcept { return SetHookString(BR_FIELD_NAME_COLOR, color); }
+
+    bool SetHookAmount(int64_t amount) const noexcept {
+        return api_ != nullptr && api_->hook_set_amount(self_, amount) == BR_OK;
+    }
+
+    // Merged plugin config (betterrusted/config/plugins/<Name>.json) with defaults filled in.
+    std::optional<std::string> LoadConfig(std::string_view defaultsJson) const {
+        return Out([&](br_buffer* out) { return api_->config_load(self_, defaultsJson.data(), defaultsJson.size(), out); });
+    }
+
+    // JSON array of the player's groups, highest rank first.
+    std::optional<std::string> PlayerGroups(uint64_t steamId) const {
+        return Out([&](br_buffer* out) { return api_->player_groups(self_, steamId, out); });
+    }
+
+    GiveResult GiveItem(uint64_t steamId, std::string_view shortname, int32_t amount, uint64_t skin = 0,
+                        ItemContainer container = ItemContainer::Main) const noexcept {
+        if (api_ == nullptr) {
+            return GiveResult::Failed;
+        }
+        const int32_t rc = api_->give_item(self_, steamId, shortname.data(), shortname.size(), amount, skin,
+                                           static_cast<int32_t>(container));
+        return rc == BR_OK ? GiveResult::Given : rc == BR_ITEM_DROPPED ? GiveResult::Dropped : GiveResult::Failed;
+    }
+
+    bool CuiAdd(uint64_t steamId, std::string_view json) const noexcept {
+        return api_ != nullptr && api_->cui_add(self_, steamId, json.data(), json.size()) == BR_OK;
+    }
+
+    bool CuiDestroy(uint64_t steamId, std::string_view name) const noexcept {
+        return api_ != nullptr && api_->cui_destroy(self_, steamId, name.data(), name.size()) == BR_OK;
+    }
+
+    // JSON array of {"slot","item","amount","category","maxStack","skin"}.
+    std::optional<std::string> ContainerItems(uint64_t netId) const {
+        return Out([&](br_buffer* out) { return api_->container_items(self_, netId, out); });
+    }
+
+    bool ContainerSetAmount(uint64_t netId, int32_t slot, int32_t amount) const noexcept {
+        return api_ != nullptr && api_->container_set_amount(self_, netId, slot, amount) == BR_OK;
+    }
+
+    bool ContainerAdd(uint64_t netId, std::string_view shortname, int32_t amount) const noexcept {
+        return api_ != nullptr && api_->container_add(self_, netId, shortname.data(), shortname.size(), amount) == BR_OK;
+    }
+
+    std::optional<uint64_t> SpawnEntity(std::string_view prefab, float x, float y, float z, float rotY = 0.0f) const noexcept {
+        if (api_ == nullptr) {
+            return std::nullopt;
+        }
+        uint64_t id = 0;
+        if (api_->spawn_entity(self_, prefab.data(), prefab.size(), x, y, z, rotY, &id) != BR_OK) {
+            return std::nullopt;
+        }
+        return id;
+    }
+
+    bool KillEntity(uint64_t netId) const noexcept { return api_ != nullptr && api_->kill_entity(self_, netId) == BR_OK; }
+
+    // JSON array of {"name","display","x","y","z","rotY"}.
+    std::optional<std::string> Monuments() const {
+        return Out([&](br_buffer* out) { return api_->monuments(self_, out); });
+    }
+
+    // JSON {"x","y","z","alive","authLevel"} of a connected player.
+    std::optional<std::string> PlayerState(uint64_t steamId) const {
+        return Out([&](br_buffer* out) { return api_->player_state(self_, steamId, out); });
+    }
+
+    std::optional<float> TerrainHeight(float x, float z) const noexcept {
+        float y = 0.0f;
+        if (api_ == nullptr || api_->terrain_height(self_, x, z, &y) != BR_OK) {
+            return std::nullopt;
+        }
+        return y;
+    }
+
+    // JSON array of {"id","prefab","owner","x","y","z"}.
+    std::optional<std::string> EntitiesInRadius(float x, float y, float z, float radius) const {
+        return Out([&](br_buffer* out) { return api_->entities_in_radius(self_, x, y, z, radius, out); });
+    }
+
 private:
+    bool SetHookString(int32_t field, std::string_view text) const noexcept {
+        return api_ != nullptr && api_->hook_set_string(self_, field, text.data(), text.size()) == BR_OK;
+    }
+
+    template <typename Fn>
+    std::optional<std::string> Out(Fn&& call) const {
+        if (api_ == nullptr) {
+            return std::nullopt;
+        }
+        br_buffer out{nullptr, 0};
+        if (call(&out) != BR_OK) {
+            return std::nullopt;
+        }
+        return TakeBuffer(out);
+    }
+
     struct CommandEntry {
         Host* host;
         CommandHandler handler;

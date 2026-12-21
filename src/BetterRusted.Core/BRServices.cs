@@ -36,6 +36,9 @@ namespace BetterRusted
             internal set => _game = value ?? throw new ArgumentNullException(nameof(value));
         }
 
+        /// <summary>World, inventory and UI operations, or null when no game is attached. Main thread only.</summary>
+        public static IGameWorld? World { get; internal set; }
+
         /// <summary>True once the game layer is attached.</summary>
         public static bool GameAttached => !(_game is DetachedGameServer);
 

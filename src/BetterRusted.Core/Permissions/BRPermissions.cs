@@ -13,11 +13,19 @@ namespace BetterRusted.Permissions
     {
         /// <summary>Creates a group description.</summary>
         public BRGroup(string name, string title, int rank, string? parent)
+            : this(name, title, rank, parent, string.Empty, string.Empty)
+        {
+        }
+
+        /// <summary>Creates a group description with chat display settings.</summary>
+        public BRGroup(string name, string title, int rank, string? parent, string chatPrefix, string chatColor)
         {
             Name = name;
             Title = title;
             Rank = rank;
             Parent = parent;
+            ChatPrefix = chatPrefix ?? string.Empty;
+            ChatColor = chatColor ?? string.Empty;
         }
 
         /// <summary>Lower-case identifier.</summary>
@@ -31,6 +39,16 @@ namespace BetterRusted.Permissions
 
         /// <summary>Parent group whose permissions are inherited, or null.</summary>
         public string? Parent { get; }
+
+        /// <summary>Chat prefix shown before member names by chat plugins (plain text, e.g. "[Admin]"), or empty.</summary>
+        public string ChatPrefix { get; }
+
+        /// <summary>Color of <see cref="ChatPrefix"/> as #RGB or #RRGGBB, or empty for the plugin default.</summary>
+        public string ChatColor { get; }
+
+        /// <summary>True when <paramref name="color"/> is empty, #RGB or #RRGGBB.</summary>
+        public static bool IsValidColor(string? color) =>
+            string.IsNullOrEmpty(color) || System.Text.RegularExpressions.Regex.IsMatch(color, "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$");
     }
 
     /// <summary>Complete permission state as stored.</summary>
@@ -257,7 +275,7 @@ namespace BetterRusted.Permissions
                 }
                 foreach (var child in d.Groups.Values.Where(g => g.Parent == group).ToList())
                 {
-                    var updated = new BRGroup(child.Name, child.Title, child.Rank, null);
+                    var updated = new BRGroup(child.Name, child.Title, child.Rank, null, child.ChatPrefix, child.ChatColor);
                     d.Groups[child.Name] = updated;
                     orphaned.Add(updated);
                 }

@@ -15,9 +15,9 @@ The account is never recreated once any admin exists. To recover from a lost own
 | Page | Minimum role | Contents |
 |---|---|---|
 | Dashboard | viewer | players online and max, FPS, entities, memory, uptime, main-thread queue, write queue, history chart, recent errors |
-| Players | viewer | online and all players, search by name, SteamID or IP; profile with sessions, names, IPs, groups, permissions, bans, mutes |
+| Players | viewer | online and all players, search by name, SteamID or IP; profile with sessions, names, IPs, groups, permissions, bans, mutes, vanilla Rust admin level (owner: make owner / moderator / remove) |
 | Bans, Mutes | viewer | filter by active, expired, revoked; edit reason and expiry, expire now; ban export and import as JSON (admin) |
-| Groups | viewer | groups with parent, title and rank; permissions and members; create, edit, delete (admin) |
+| Groups | viewer | groups with parent, title, rank, chat prefix and prefix color (used by BetterChat); permissions and members; create, edit, delete (admin) |
 | Plugins | viewer | C# and native plugins, state, version, load errors, hook statistics, commands; load, unload, reload and JSON config editor (admin) |
 | Console | viewer | live server console; command input (admin) |
 | Chat | viewer | live chat and history |
@@ -90,6 +90,7 @@ All responses are JSON. Errors are `{"error": "<code>", "message": "..."}` with 
 | POST | `/api/players/{id}/give` | admin | `player.give` |
 | POST | `/api/players/{id}/groups` | admin | `player.group` |
 | POST | `/api/players/{id}/permissions` | admin | `player.permission` |
+| POST | `/api/players/{id}/authlevel` | owner | `player.authlevel` |
 | GET | `/api/bans`, `/api/mutes` | viewer | |
 | PUT | `/api/bans/{id}`, `/api/mutes/{id}` | moderator | `ban.update`, `mute.update` |
 | POST | `/api/bans/{id}/expire`, `/api/mutes/{id}/expire` | moderator | `ban.expire`, `mute.expire` |

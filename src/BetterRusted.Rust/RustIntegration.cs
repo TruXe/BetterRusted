@@ -31,9 +31,19 @@ namespace BetterRusted.Rust
             typeof(PlayerDisconnectPatch),
             typeof(ChatPatch),
             typeof(ConsoleCommandPatch),
+            typeof(FrameworkConsoleCommandPatch),
             typeof(EntitySpawnPatch),
             typeof(EntityKillPatch),
-            typeof(PlayerDeathPatch)
+            typeof(PlayerDeathPatch),
+            typeof(ChatFormatPatch),
+            typeof(GatherDispenserPatch),
+            typeof(GatherBonusPatch),
+            typeof(GatherPickupPatch),
+            typeof(GatherSplitGuardPatch),
+            typeof(GatherCreatePatch),
+            typeof(LootSpawnedPatch),
+            typeof(PlayerRespawnPatch),
+            typeof(WorldPrefabPatch)
         };
 
         /// <summary>Installs the driver and patches. Main thread.</summary>
