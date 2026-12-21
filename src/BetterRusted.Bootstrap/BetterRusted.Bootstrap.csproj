@@ -5,10 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\BetterRusted.Core\BetterRusted.Core.csproj" />
-    <ProjectReference Include="..\BetterRusted.Data\BetterRusted.Data.csproj" />
-    <ProjectReference Include="..\BetterRusted.Admin\BetterRusted.Admin.csproj" />
-    <ProjectReference Include="..\BetterRusted.CSharp\BetterRusted.CSharp.csproj" />
-    <ProjectReference Include="..\BetterRusted.Native\BetterRusted.Native.csproj" />
+    <ProjectReference Include="..\BetterRusted.Host\BetterRusted.Host.csproj" />
   </ItemGroup>
   <!-- The HarmonyMods entry point needs the game's assemblies; without them only the game-independent host is built. -->
   <ItemGroup Condition="'$(RustAvailable)' == 'true'">

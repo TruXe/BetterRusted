@@ -1,19 +1,20 @@
 using System;
-using System.Threading.Tasks;
+using System.Linq;
 using BetterRusted.Game;
 using HarmonyLib;
+using UnityEngine;
 
 namespace BetterRusted.Rust.Patches
 {
     /// <summary>
     /// Player chat: chat commands, mutes and the OnBetterPlayerChat hook.
-    /// UNVERIFIED: ConVar.Chat.sayImpl(ConVar.Chat.ChatChannel targetChannel, ConsoleSystem.Arg arg) returning Task&lt;bool&gt;;
-    /// ConsoleSystem.Arg.Player(), ConsoleSystem.Arg.Args with the message at index 0; ChatChannel member names Global and Team.
+    /// Verified against the installed server build: static void ConVar.Chat.sayImpl(ChatChannel, ConsoleSystem.Arg);
+    /// UnityEngine.ArgEx.Player(Arg); Arg.Args is Facepunch.StringView[] with the message at index 0.
     /// </summary>
     [HarmonyPatch(typeof(ConVar.Chat), "sayImpl")]
     internal static class ChatPatch
     {
-        private static bool Prefix(ConVar.Chat.ChatChannel targetChannel, ConsoleSystem.Arg arg, ref Task<bool> __result)
+        private static bool Prefix(ConVar.Chat.ChatChannel targetChannel, ConsoleSystem.Arg arg)
         {
             var allow = true;
             RustIntegration.Safe("PlayerChat", () =>
@@ -29,7 +30,7 @@ namespace BetterRusted.Rust.Patches
                 {
                     return;
                 }
-                var text = args[0] ?? string.Empty;
+                var text = args[0].ToString() ?? string.Empty;
                 var channel = targetChannel.ToString() switch
                 {
                     "Global" => BRChatChannel.Global,
@@ -46,10 +47,6 @@ namespace BetterRusted.Rust.Patches
                         break;
                 }
             });
-            if (!allow)
-            {
-                __result = Task.FromResult(false);
-            }
             return allow;
         }
     }
@@ -74,7 +71,7 @@ namespace BetterRusted.Rust.Patches
                 }
                 var bp = arg.Player();
                 var caller = bp == null ? null : BRGameObjects.TryGetPlayer(bp.net?.connection?.userid ?? 0);
-                var call = BRGameObjects.ConsoleCall(name!, arg.Args ?? Array.Empty<string>(), arg.FullString ?? name!, caller);
+                var call = BRGameObjects.ConsoleCall(name!, arg.Args?.Select(a => a.ToString()).ToArray() ?? Array.Empty<string>(), arg.FullString.ToString() ?? name!, caller);
                 handled = BRGamePipeline.ConsoleCommand(call, reply => arg.ReplyWith(reply));
             });
             if (handled)

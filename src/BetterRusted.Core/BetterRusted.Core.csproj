@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>BetterRusted</RootNamespace>
     <NoWarn>$(NoWarn.Replace(';CS1591',''))</NoWarn>
@@ -11,5 +11,6 @@
     <InternalsVisibleTo Include="BetterRusted.Admin" />
     <InternalsVisibleTo Include="BetterRusted.Data" />
     <InternalsVisibleTo Include="BetterRusted.Bootstrap" />
+    <InternalsVisibleTo Include="BetterRusted.Host" />
   </ItemGroup>
 </Project>
