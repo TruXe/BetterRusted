@@ -50,7 +50,7 @@ json DefaultConfig() {
                                                Order("pumpkin", 10, "scrap", 5), Order("corn", 10, "scrap", 5),
                                                Order("potato", 10, "scrap", 5)})}}})},
         {"AddToMachines",
-         json::array({{{"Target", "category:Electrical"},
+         json::array({{{"Target", "npcvendingmachine_building"},
                        {"FallbackName", "Elektro"},
                        {"Orders", json::array({Order("scrap", 6000, "electric.generator.small", 1)})}}})},
     };
