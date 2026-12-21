@@ -58,7 +58,9 @@ namespace BetterRusted.Rust
             typeof(TeamShareKeyLockPatch),
             typeof(TeamShareTeamAddPatch),
             typeof(TeamShareTeamRemovePatch),
-            typeof(TeamShareTeamDisbandPatch)
+            typeof(TeamShareTeamDisbandPatch),
+            typeof(EntityDamagePatch),
+            typeof(PlayerDamagePatch)
         };
 
         /// <summary>Installs the driver and patches. Main thread.</summary>

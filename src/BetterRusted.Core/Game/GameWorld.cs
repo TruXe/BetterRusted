@@ -56,6 +56,9 @@ namespace BetterRusted.Game
 
         /// <summary>Yaw in degrees.</summary>
         public float RotationY { get; set; }
+
+        /// <summary>Horizontal radius of the monument's bounds in metres.</summary>
+        public float Radius { get; set; }
     }
 
     /// <summary>A networked entity found by <see cref="IGameWorld.FindEntities"/>.</summary>
@@ -225,6 +228,15 @@ namespace BetterRusted.Game
         /// <summary>Whether a player's authorizations are shared with their team.</summary>
         void SetTeamShare(ulong steamId, bool enabled);
 
+        /// <summary>
+        /// Adds a map marker: a filled circle of <paramref name="radius"/> metres in <paramref name="rgb"/> (0xRRGGBB) with
+        /// <paramref name="alpha"/> transparency, visible to every player on the map. Not saved. Returns its network id.
+        /// </summary>
+        ulong AddMapMarker(float x, float z, float radius, uint rgb, float alpha);
+
+        /// <summary>Changes a map marker and re-sends it to every client (clients connecting later need a re-send).</summary>
+        void UpdateMapMarker(ulong netId, float radius, uint rgb, float alpha);
+
         /// <summary>Networked entities within <paramref name="radius"/> metres of a point; real players excluded, NPCs included.</summary>
         IReadOnlyList<BREntityInfo> FindEntities(float x, float y, float z, float radius);
 
@@ -252,6 +264,73 @@ namespace BetterRusted.Game
         KeyLocks = 4,
         /// <summary>Auto turrets do not target team mates of authorized players.</summary>
         Turrets = 8
+    }
+
+    /// <summary>What was hit, for <see cref="BRDamageInfo"/>.</summary>
+    [Flags]
+    public enum BRVictimKind
+    {
+        /// <summary>Anything else (deployables, vehicles, ...).</summary>
+        Other = 0,
+        /// <summary>A real player.</summary>
+        Player = 1,
+        /// <summary>An NPC (scientists, shopkeepers, ...).</summary>
+        Npc = 2,
+        /// <summary>A building block (walls, floors, foundations).</summary>
+        Building = 4,
+        /// <summary>An animal.</summary>
+        Animal = 8
+    }
+
+    /// <summary>
+    /// Damage dealt by a player, directly or through an entity they own (turret, trap, fire). Argument of
+    /// <see cref="Hooks.BRHooks.EntityDamage"/>; cancel to prevent the damage.
+    /// </summary>
+    public sealed class BRDamageInfo
+    {
+        internal BRDamageInfo() { }
+
+        /// <summary>Attacking player's SteamID (the initiator, or the owner of the initiating entity).</summary>
+        public ulong AttackerId { get; internal set; }
+
+        /// <summary>Attacker position.</summary>
+        public float AttackerX { get; internal set; }
+
+        /// <inheritdoc cref="AttackerX" />
+        public float AttackerY { get; internal set; }
+
+        /// <inheritdoc cref="AttackerX" />
+        public float AttackerZ { get; internal set; }
+
+        /// <summary>Victim player's SteamID, 0 when the victim is not a real player.</summary>
+        public ulong VictimPlayerId { get; internal set; }
+
+        /// <summary>Victim entity's owner SteamID (0 for map entities and players).</summary>
+        public ulong VictimOwnerId { get; internal set; }
+
+        /// <summary>Victim entity network id.</summary>
+        public ulong VictimNetId { get; internal set; }
+
+        /// <summary>Victim prefab.</summary>
+        public string VictimPrefab { get; internal set; } = string.Empty;
+
+        /// <summary>What the victim is.</summary>
+        public BRVictimKind VictimKind { get; internal set; }
+
+        /// <summary>Victim position.</summary>
+        public float X { get; internal set; }
+
+        /// <inheritdoc cref="X" />
+        public float Y { get; internal set; }
+
+        /// <inheritdoc cref="X" />
+        public float Z { get; internal set; }
+
+        /// <summary>Main damage type (Bullet, Slash, Explosion, Heat, ...).</summary>
+        public string DamageType { get; internal set; } = string.Empty;
+
+        /// <summary>Total damage before protection.</summary>
+        public float Amount { get; internal set; }
     }
 
     /// <summary>Kinds of resource gain reported by <see cref="Hooks.BRHooks.GatherItem"/>.</summary>
@@ -363,6 +442,15 @@ namespace BetterRusted.Game
         /// <summary>Creates a chat format argument.</summary>
         public static BRChatFormat ChatFormat(BRPlayer player, BRChatChannel channel, string message, string name, string nameColor) =>
             new BRChatFormat(player, channel, message, name, nameColor);
+
+        /// <summary>Creates a damage argument.</summary>
+        public static BRDamageInfo Damage(ulong attackerId, float ax, float ay, float az, ulong victimPlayerId, ulong victimOwnerId, ulong victimNetId,
+            string victimPrefab, BRVictimKind kind, float x, float y, float z, string damageType, float amount) => new BRDamageInfo
+        {
+            AttackerId = attackerId, AttackerX = ax, AttackerY = ay, AttackerZ = az, VictimPlayerId = victimPlayerId,
+            VictimOwnerId = victimOwnerId, VictimNetId = victimNetId, VictimPrefab = victimPrefab, VictimKind = kind,
+            X = x, Y = y, Z = z, DamageType = damageType, Amount = amount
+        };
 
         /// <summary>Creates a world prefab argument.</summary>
         public static BRWorldPrefab WorldPrefab(string path, string category, float x, float y, float z) =>

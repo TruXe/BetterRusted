@@ -201,7 +201,8 @@ namespace BetterRusted.Rust
                     X = t.position.x,
                     Y = t.position.y,
                     Z = t.position.z,
-                    RotationY = t.rotation.eulerAngles.y
+                    RotationY = t.rotation.eulerAngles.y,
+                    Radius = Math.Max(m.Bounds.extents.x, m.Bounds.extents.z) * Math.Max(t.lossyScale.x, t.lossyScale.z)
                 });
             }
             return list;
@@ -420,6 +421,42 @@ namespace BetterRusted.Rust
                 OriginalStacks[def.shortname] = def.stackable;
             }
             def.stackable = size;
+        }
+
+        private const string RadiusMarkerPrefab = "assets/prefabs/tools/map/genericradiusmarker.prefab";
+
+        // MapMarkerGenericRadius.radius is in map grid cells (146.3 m).
+        private const float MapGridCell = 146.3f;
+
+        /// <inheritdoc />
+        public ulong AddMapMarker(float x, float z, float radius, uint rgb, float alpha)
+        {
+            MainThread.Assert("AddMapMarker");
+            var marker = GameManager.server.CreateEntity(RadiusMarkerPrefab, new Vector3(x, 0f, z)) as MapMarkerGenericRadius
+                ?? throw new InvalidOperationException("Could not create " + RadiusMarkerPrefab);
+            ApplyMarker(marker, radius, rgb, alpha);
+            marker.EnableSaving(false);
+            marker.Spawn();
+            marker.SendUpdate();
+            return marker.net?.ID.Value ?? 0;
+        }
+
+        /// <inheritdoc />
+        public void UpdateMapMarker(ulong netId, float radius, uint rgb, float alpha)
+        {
+            MainThread.Assert("UpdateMapMarker");
+            var marker = Find(netId) as MapMarkerGenericRadius ?? throw new ArgumentException("Entity " + netId + " is not a radius map marker");
+            ApplyMarker(marker, radius, rgb, alpha);
+            marker.SendUpdate();
+        }
+
+        private static void ApplyMarker(MapMarkerGenericRadius marker, float radius, uint rgb, float alpha)
+        {
+            var color = new Color(((rgb >> 16) & 0xFF) / 255f, ((rgb >> 8) & 0xFF) / 255f, (rgb & 0xFF) / 255f, 1f);
+            marker.color1 = color;
+            marker.color2 = color;
+            marker.alpha = Mathf.Clamp01(alpha);
+            marker.radius = Mathf.Max(0.01f, radius / MapGridCell);
         }
 
         /// <inheritdoc />

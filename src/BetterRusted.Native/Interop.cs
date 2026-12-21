@@ -54,6 +54,11 @@ namespace BetterRusted.Native
             public long Amount;
             public int Kind;
             public uint Reserved2;
+            public ulong OwnerId;
+            public float AttackerX;
+            public float AttackerY;
+            public float AttackerZ;
+            public uint Reserved3;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -107,6 +112,11 @@ namespace BetterRusted.Native
             public IntPtr ItemSetStack;
             public IntPtr TeamShareConfigure;
             public IntPtr TeamShareSetPlayer;
+            public IntPtr TimerStart;
+            public IntPtr TimerStop;
+            public IntPtr OnlinePlayers;
+            public IntPtr MapMarkerAdd;
+            public IntPtr MapMarkerUpdate;
         }
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -195,6 +205,18 @@ namespace BetterRusted.Native
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int TerrainHeightFn(ulong self, float x, float z, IntPtr outY);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate void TimerFn(IntPtr userData, ulong self, ulong timerId);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int TimerStartFn(ulong self, double seconds, int repeat, IntPtr fn, IntPtr userData, IntPtr outId);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int MapMarkerAddFn(ulong self, float x, float z, float radius, uint rgb, float alpha, IntPtr outId);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int MapMarkerUpdateFn(ulong self, ulong netId, float radius, uint rgb, float alpha);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int TeamShareConfigureFn(ulong self, uint kinds, int defaultEnabled);

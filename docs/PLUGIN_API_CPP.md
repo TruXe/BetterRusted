@@ -4,7 +4,7 @@ Native plugins are shared libraries (`.dll` on Windows, `.so` on Linux) in `bett
 
 ABI version: `BR_API_VERSION 1`. The host refuses a plugin whose `br_plugin_meta.api_version` differs from its own.
 
-Revision 1.1 appends members to `br_hook_args` (120 bytes) and `br_host_api` (288 bytes, `BR_HOST_API_SIZE_1_1`) without moving any 1.0 member, so 1.0 plugins keep working on a 1.1 host. A plugin built with the 1.1 SDK refuses to load on a 1.0 host (`br_plugin_init` returns -1). Ready-made plugins using 1.1 are in `native/plugins/` (see its README).
+Revision 1.1 appends members to `br_hook_args` (144 bytes) and `br_host_api` (328 bytes, `BR_HOST_API_SIZE_1_1`) without moving any 1.0 member, so 1.0 plugins keep working on a 1.1 host. A plugin built with the 1.1 SDK refuses to load on a 1.0 host (`br_plugin_init` returns -1). Ready-made plugins using 1.1 are in `native/plugins/` (see its README).
 
 ## Rules
 
@@ -86,6 +86,9 @@ Functions that fill a `br_buffer` return JSON. Game functions return `BR_ERR_UNA
 | `vending_add_orders(self, net_id, json, len)` | Appends orders to an NPC vending machine keeping its own; `BR_VENDING_FULL` (1) when it would exceed 7. Added orders restock after every trade. |
 | `items(self, out)` | `[{"item","name","category","stack","originalStack"}]` of every item definition. |
 | `item_set_stack(self, item, len, size)` | Sets a stack size (1-1000000); the game's original stays in `originalStack`. |
+| `timer_start(self, seconds, repeat, fn, user_data, out_id)`, `timer_stop(self, id)` | Main-thread timers (0.05 s to 1 day), stopped when the plugin unloads. SDK: `Host::StartTimer(seconds, repeat, std::function)`. |
+| `online_players(self, out)` | `[{"id","name"}]` of connected players. |
+| `map_marker_add(self, x, z, radius, rgb, alpha, out_id)`, `map_marker_update(self, id, radius, rgb, alpha)` | Filled translucent circles on the map (radius in metres, 0xRRGGBB). Not saved; re-send them periodically so players who connect later get the colors. |
 | `team_share_configure(self, kinds, default_enabled)` | Team authorization sharing for `BR_SHARE_*` kinds (tool cupboards, code locks, key locks, turrets): a player counts as authorized when a sharing team mate is. Covers existing buildings; 0 turns it off. |
 | `team_share_set_player(self, steam_id, enabled)` | Per-player switch for sharing their authorizations. |
 | `vending_setup(self, net_id, json, len)` | Sets 1-7 fixed-price trades on an NPC vending machine (`{"name","infinite","orders":[{"sell","sellAmount","currency","currencyAmount"}]}`); `infinite` refills the stock after every trade. |
@@ -128,12 +131,13 @@ Unused fields of `br_hook_args` are zero or empty. `struct_size` is the size the
 | `BR_HOOK_GATHER` (1.1) | 13 | `steam_id`, `text` = item shortname, `entity_net_id`/`entity_prefab` = source, `amount`, `kind` (`br_gather_kind`); set `hook_set_amount` | no |
 | `BR_HOOK_LOOT_SPAWNED` (1.1) | 14 | `entity_net_id`, `entity_prefab`, `x`, `y`, `z` after a loot container was filled (start and refresh) | no |
 | `BR_HOOK_PLAYER_RESPAWNED` (1.1) | 15 | `steam_id`, `player_name`, after the default items were given | no |
+| `BR_HOOK_ENTITY_DAMAGE` (1.1) | 18 | a player deals damage (directly or through an owned turret, trap, fire): `other_steam_id` = attacker, `attacker_x/y/z`, `steam_id` = victim player or 0, `owner_id` = victim owner, `entity_*`/`x,y,z` = victim, `text` = damage type, `amount`, `kind` = `br_victim_kind` | no damage |
 | `BR_HOOK_WORLDGEN_MONUMENT` (1.1) | 17 | `entity_prefab` = monument prefab path while a new procedural map is generated | excluded from the generated map (no space or roads for it) |
 | `BR_HOOK_WORLD_PREFAB` (1.1) | 16 | `entity_prefab` = prefab path, `text` = category, `x`, `y`, `z`, while the map loads (native plugins load before the world) | the prefab is not spawned |
 
 `BR_HOOK_CANCEL` on a non-cancellable hook is ignored. Native and C# subscribers share one priority order per hook. The game-side sources of these hooks are UNVERIFIED Harmony patches (ARCHITECTURE.md section 9).
 
-Struct layout on 64-bit targets, checked by the test suite against the managed mirror: `br_hook_args` 120 bytes (`text` at 32, `entity_prefab` at 72, `x` at 88, `amount` at 104), `br_host_api` 288 bytes (`free_buffer` at 96, the 1.1 members from 104), `br_plugin_meta` 40 bytes.
+Struct layout on 64-bit targets, checked by the test suite against the managed mirror: `br_hook_args` 144 bytes (`text` at 32, `entity_prefab` at 72, `x` at 88, `amount` at 104, `owner_id` at 120), `br_host_api` 328 bytes (`free_buffer` at 96, the 1.1 members from 104), `br_plugin_meta` 40 bytes.
 
 Chat formatting: when a PLAYER_CHAT_FORMAT subscriber changes anything, the framework sends the Global or Team message itself (same sanitizing, rate limit and `chat.add2` format as the game); other channels are left to the game. Gather scaling happens before the game splits items into stacks.
 

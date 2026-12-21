@@ -83,6 +83,13 @@ namespace BetterRusted.Hooks
         public static readonly HookSlot<BRWorldPrefab> WorldGenMonument = Add(new HookSlot<BRWorldPrefab>("OnBetterWorldGenMonument", true,
             "Map generation considers a monument (prefab). Cancel excludes it from the generated map."));
 
+        /// <summary>
+        /// A player deals damage, directly or through an entity they own (turret, trap, fire, explosive). Cancel prevents it.
+        /// Damage without a player behind it (animals, NPCs, decay, falls) does not raise this hook.
+        /// </summary>
+        public static readonly HookSlot<BRDamageInfo> EntityDamage = Add(new HookSlot<BRDamageInfo>("OnBetterEntityDamage", true,
+            "A player deals damage (info). Cancel prevents it. Hot path."));
+
         /// <summary>A plugin finished loading.</summary>
         public static readonly HookSlot<string> PluginLoaded = Add(new HookSlot<string>("OnBetterPluginLoaded", false,
             "Plugin loaded (name). Not cancellable."));

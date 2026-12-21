@@ -37,7 +37,8 @@ enum class Hook : int32_t {
     LootSpawned = BR_HOOK_LOOT_SPAWNED,
     PlayerRespawned = BR_HOOK_PLAYER_RESPAWNED,
     WorldPrefab = BR_HOOK_WORLD_PREFAB,
-    WorldGenMonument = BR_HOOK_WORLDGEN_MONUMENT
+    WorldGenMonument = BR_HOOK_WORLDGEN_MONUMENT,
+    EntityDamage = BR_HOOK_ENTITY_DAMAGE
 };
 
 enum class GatherKind : int32_t { Dispenser = BR_GATHER_DISPENSER, Bonus = BR_GATHER_BONUS, Pickup = BR_GATHER_PICKUP };
@@ -73,7 +74,15 @@ public:
     int64_t Amount() const noexcept { return Has11() ? raw_.amount : 0; }
     GatherKind Kind() const noexcept { return Has11() ? static_cast<GatherKind>(raw_.kind) : GatherKind::Dispenser; }
 
+    // BR_HOOK_ENTITY_DAMAGE fields; 0 when the host is older.
+    uint64_t OwnerId() const noexcept { return HasDamage() ? raw_.owner_id : 0; }
+    float AttackerX() const noexcept { return HasDamage() ? raw_.attacker_x : 0.0f; }
+    float AttackerY() const noexcept { return HasDamage() ? raw_.attacker_y : 0.0f; }
+    float AttackerZ() const noexcept { return HasDamage() ? raw_.attacker_z : 0.0f; }
+
 private:
+    bool HasDamage() const noexcept { return raw_.struct_size >= offsetof(br_hook_args, reserved3) + sizeof(uint32_t); }
+
     bool Has11() const noexcept { return raw_.struct_size >= offsetof(br_hook_args, reserved2) + sizeof(uint32_t); }
 
     const br_hook_args& raw_;
@@ -113,6 +122,7 @@ public:
         api_ = nullptr;
         self_ = 0;
         commands_.clear();
+        timers_.clear();
     }
 
     bool Attached() const noexcept { return api_ != nullptr; }
@@ -313,7 +323,65 @@ public:
         return Has(offsetof(br_host_api, team_share_set_player)) && api_->team_share_set_player(self_, steamId, enabled ? 1 : 0) == BR_OK;
     }
 
+    // Runs fn on the main thread after seconds, repeatedly when repeat is true. Returns the timer id (0 on failure).
+    uint64_t StartTimer(double seconds, bool repeat, std::function<void()> fn) {
+        if (!Has(offsetof(br_host_api, timer_start))) {
+            return 0;
+        }
+        auto entry = std::make_unique<TimerEntry>(TimerEntry{this, std::move(fn)});
+        uint64_t id = 0;
+        if (api_->timer_start(self_, seconds, repeat ? 1 : 0, &Host::TimerTrampoline, entry.get(), &id) != BR_OK) {
+            return 0;
+        }
+        timers_.push_back(std::move(entry));
+        return id;
+    }
+
+    bool StopTimer(uint64_t id) const noexcept {
+        return Has(offsetof(br_host_api, timer_stop)) && api_->timer_stop(self_, id) == BR_OK;
+    }
+
+    // JSON array of {"id","name"}.
+    std::optional<std::string> OnlinePlayers() const {
+        return Out(offsetof(br_host_api, online_players), [&](br_buffer* out) { return api_->online_players(self_, out); });
+    }
+
+    // A filled circle on the map; rgb = 0xRRGGBB, alpha 0-1. Returns the marker's net id.
+    std::optional<uint64_t> AddMapMarker(float x, float z, float radius, uint32_t rgb, float alpha) const noexcept {
+        if (!Has(offsetof(br_host_api, map_marker_add))) {
+            return std::nullopt;
+        }
+        uint64_t id = 0;
+        if (api_->map_marker_add(self_, x, z, radius, rgb, alpha, &id) != BR_OK) {
+            return std::nullopt;
+        }
+        return id;
+    }
+
+    bool UpdateMapMarker(uint64_t id, float radius, uint32_t rgb, float alpha) const noexcept {
+        return Has(offsetof(br_host_api, map_marker_update)) && api_->map_marker_update(self_, id, radius, rgb, alpha) == BR_OK;
+    }
+
 private:
+    struct TimerEntry {
+        Host* host;
+        std::function<void()> fn;
+    };
+
+    static void BR_CALL TimerTrampoline(void* userData, br_plugin_handle, uint64_t) noexcept {
+        auto* entry = static_cast<TimerEntry*>(userData);
+        if (entry == nullptr) {
+            return;
+        }
+        try {
+            entry->fn();
+        } catch (const std::exception& ex) {
+            entry->host->Log(LogLevel::Error, std::string("Timer threw: ") + ex.what());
+        } catch (...) {
+            entry->host->Log(LogLevel::Error, "Timer threw a non-standard exception");
+        }
+    }
+
     // True when the host table has the member at this offset (ABI 1.1 members are absent on 1.0 hosts).
     bool Has(size_t offset) const noexcept { return api_ != nullptr && api_->struct_size >= offset + sizeof(void*); }
 
@@ -376,6 +444,7 @@ private:
     const br_host_api* api_ = nullptr;
     br_plugin_handle self_ = 0;
     std::vector<std::unique_ptr<CommandEntry>> commands_;
+    std::vector<std::unique_ptr<TimerEntry>> timers_;
 };
 
 inline void CommandCall::Reply(std::string_view text) const { host_.ReplyTo(invocation_, text); }

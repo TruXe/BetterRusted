@@ -21,7 +21,7 @@
  * Revisions (BR_API_VERSION stays 1; members are only appended, so check struct_size before using newer ones):
  *  - 1.0: br_hook_args 104 bytes, br_host_api 104 bytes.
  *  - 1.1: hooks 12-16; br_hook_args gains amount/kind (120 bytes); br_host_api gains hook outputs, config, groups,
- *         items, CUI, containers, entities, monuments, player state, terrain height, entity search, vending, item stacks and team sharing (288 bytes). BR_HOST_API_SIZE_1_1 tells them apart.
+ *         items, CUI, containers, entities, monuments, player state, terrain height, entity search, vending, item stacks, team sharing, timers and map markers (328 bytes); hook 18 and br_hook_args 144 bytes. BR_HOST_API_SIZE_1_1 tells them apart.
  */
 #ifndef BETTERRUSTED_API_H
 #define BETTERRUSTED_API_H
@@ -87,10 +87,23 @@ typedef enum br_hook_id {
     BR_HOOK_PLAYER_RESPAWNED = 15,   /* steam_id, player_name: after the game gave its default items. */
     BR_HOOK_WORLD_PREFAB = 16,       /* entity_prefab = prefab path, text = category, x, y, z, during world load.
                                         Cancellable: the prefab is not spawned (removes monuments). Plugins load before the world. */
-    BR_HOOK_WORLDGEN_MONUMENT = 17   /* entity_prefab = monument prefab path, text = "Monument": procedural map generation
+    BR_HOOK_WORLDGEN_MONUMENT = 17,  /* entity_prefab = monument prefab path, text = "Monument": procedural map generation
                                         considers placing it (only when a new map is generated). Cancellable: excluded from
                                         the map, no space or roads reserved for it. */
+    BR_HOOK_ENTITY_DAMAGE = 18       /* A player deals damage (directly or through an entity they own: turret, trap, fire).
+                                        other_steam_id = attacker, attacker_x/y/z = attacker position, steam_id = victim player
+                                        (0 when not a real player), owner_id = victim's owner, entity_net_id/entity_prefab/x/y/z
+                                        = victim, text = damage type, amount = damage, kind = br_victim_kind flags.
+                                        Cancellable: no damage. Not raised without a player behind the damage. Hot path. */
 } br_hook_id;
+
+typedef enum br_victim_kind {
+    BR_VICTIM_OTHER = 0,             /* deployables, vehicles, ... */
+    BR_VICTIM_PLAYER = 1,
+    BR_VICTIM_NPC = 2,
+    BR_VICTIM_BUILDING = 4,          /* building blocks */
+    BR_VICTIM_ANIMAL = 8
+} br_victim_kind;
 
 /* String outputs a hook subscriber can set with hook_set_string. */
 typedef enum br_hook_field {
@@ -164,9 +177,15 @@ typedef struct br_hook_args {
     float z;
     uint32_t reserved1;
     /* 1.1 (present when struct_size >= 120) */
-    int64_t amount;           /* BR_HOOK_GATHER */
-    int32_t kind;             /* BR_HOOK_GATHER: br_gather_kind */
+    int64_t amount;           /* BR_HOOK_GATHER, BR_HOOK_ENTITY_DAMAGE */
+    int32_t kind;             /* BR_HOOK_GATHER: br_gather_kind; BR_HOOK_ENTITY_DAMAGE: br_victim_kind */
     uint32_t reserved2;
+    /* present when struct_size >= 144 */
+    uint64_t owner_id;        /* BR_HOOK_ENTITY_DAMAGE: victim entity's owner SteamID */
+    float attacker_x;         /* BR_HOOK_ENTITY_DAMAGE: attacker position */
+    float attacker_y;
+    float attacker_z;
+    uint32_t reserved3;
 } br_hook_args;
 
 /*
@@ -179,6 +198,9 @@ typedef struct br_hook_args {
  */
 typedef void (BR_CALL* br_command_fn)(void* user_data, br_plugin_handle self, uint64_t invocation,
                                       uint64_t caller_steam_id, const br_string* args, uint32_t arg_count);
+
+/* Timer callback (timer_start). */
+typedef void (BR_CALL* br_timer_fn)(void* user_data, br_plugin_handle self, uint64_t timer_id);
 
 /* Functions the host offers. Check struct_size before using members added in later minor revisions. */
 typedef struct br_host_api {
@@ -269,7 +291,7 @@ typedef struct br_host_api {
     /* Destroys an entity. */
     int32_t (BR_CALL* kill_entity)(br_plugin_handle self, uint64_t net_id);
 
-    /* Monuments of the map: JSON array of {"name" (prefab path),"display","x","y","z","rotY"}. Valid after BR_HOOK_SERVER_INIT. */
+    /* Monuments of the map: JSON array of {"name" (prefab path),"display","x","y","z","rotY","radius" (m)}. Valid after BR_HOOK_SERVER_INIT. */
     int32_t (BR_CALL* monuments)(br_plugin_handle self, br_buffer* out);
 
     /* Live state of a connected player: JSON {"x","y","z","alive","authLevel","yaw"}. */
@@ -309,10 +331,27 @@ typedef struct br_host_api {
 
     /* Whether this player's authorizations are shared with their team. */
     int32_t (BR_CALL* team_share_set_player)(br_plugin_handle self, uint64_t steam_id, int32_t enabled);
+
+    /* Calls fn on the main thread after seconds (0.05-86400), repeatedly when repeat != 0. *out_id (may be NULL) receives the
+       timer id. Timers stop when the plugin unloads. */
+    int32_t (BR_CALL* timer_start)(br_plugin_handle self, double seconds, int32_t repeat, br_timer_fn fn, void* user_data, uint64_t* out_id);
+
+    /* Stops a timer. */
+    int32_t (BR_CALL* timer_stop)(br_plugin_handle self, uint64_t timer_id);
+
+    /* Connected players: JSON array of {"id","name"}. */
+    int32_t (BR_CALL* online_players)(br_plugin_handle self, br_buffer* out);
+
+    /* Adds a map marker: a filled circle of radius metres, color 0xRRGGBB, alpha 0-1, visible to everyone on the map. Not saved.
+       Clients that connect later only get the colors on the next map_marker_update, so re-send markers periodically. */
+    int32_t (BR_CALL* map_marker_add)(br_plugin_handle self, float x, float z, float radius, uint32_t rgb, float alpha, uint64_t* out_id);
+
+    /* Changes a map marker and re-sends it to every client. Remove markers with kill_entity. */
+    int32_t (BR_CALL* map_marker_update)(br_plugin_handle self, uint64_t net_id, float radius, uint32_t rgb, float alpha);
 } br_host_api;
 
 #define BR_HOST_API_SIZE_1_0 (offsetof(br_host_api, free_buffer) + sizeof(void*))
-#define BR_HOST_API_SIZE_1_1 (offsetof(br_host_api, team_share_set_player) + sizeof(void*))
+#define BR_HOST_API_SIZE_1_1 (offsetof(br_host_api, map_marker_update) + sizeof(void*))
 
 /* Static plugin metadata returned by br_plugin_info. */
 typedef struct br_plugin_meta {

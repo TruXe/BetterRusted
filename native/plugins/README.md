@@ -25,4 +25,6 @@ panel (Plugins > Config) and press Reload.
 
 | GroupShare | Shares tool cupboard, code lock, key lock and auto turret authorization within a team: team mates count as authorized wherever a sharing member is, including buildings built before, and lose it when they leave the team. Players switch sharing of their own authorizations with `/groupshare [on\|off]` (stored in MySQL). Messages are configurable (Czech by default). | `/groupshare` |
 
+| BetterPVEZ | Zones: Safe (green: Ranches, Large Barns, fishing villages, Outpost), PVP (red: every other monument incl. oil rigs and underwater labs) and PVE everywhere else (blue tint). PvP only when both players stand in a PVP zone; other players' buildings and deployables can only be damaged inside PVP zones; damage through turrets, traps and fire counts as the owner's. Zones are drawn on the map, players see their zone on screen and get a chat message when it changes. Monument lists, radii, colors, custom zones and Czech messages are configurable. | `/zone`, `pvez.zones` (console) |
+
 Removing Bandit Camp also removes its vanilla shops and the Airwolf vendor there; BetterMap's ranch vendors replace the latter.

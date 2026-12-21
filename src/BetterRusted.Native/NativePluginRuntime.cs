@@ -286,6 +286,8 @@ namespace BetterRusted.Native
                 p.Context = null;
                 NativeHost.Unregister(p);
                 p.CommandCallbacks.Clear();
+                p.Timers.Clear();
+                p.TimerCallbacks.Clear();
                 p.Invocations.Clear();
                 BRLog.Info(Source, "Unloaded native " + p.Info.Name);
                 BRHooks.PluginUnloaded.Invoke(p.Info.Name);

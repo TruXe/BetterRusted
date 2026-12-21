@@ -62,6 +62,12 @@ namespace BetterRusted.Native
         private static readonly Interop.ItemSetStackFn ItemSetStackDelegate = ItemSetStack;
         private static readonly Interop.TeamShareConfigureFn TeamShareConfigureDelegate = TeamShareConfigure;
         private static readonly Interop.TeamShareSetPlayerFn TeamShareSetPlayerDelegate = TeamShareSetPlayer;
+        private static readonly Interop.TimerStartFn TimerStartDelegate = TimerStart;
+        private static readonly Interop.IdFn TimerStopDelegate = TimerStop;
+        private static readonly Interop.OutFn OnlinePlayersDelegate = OnlinePlayers;
+        private static readonly Interop.MapMarkerAddFn MapMarkerAddDelegate = MapMarkerAdd;
+        private static readonly Interop.MapMarkerUpdateFn MapMarkerUpdateDelegate = MapMarkerUpdate;
+        private static ulong _nextTimer;
 
         /// <summary>Outputs a plugin may set while one hook call is dispatched to it.</summary>
         internal sealed class HookOutputs
@@ -129,7 +135,12 @@ namespace BetterRusted.Native
                     Items = Marshal.GetFunctionPointerForDelegate(ItemsDelegate),
                     ItemSetStack = Marshal.GetFunctionPointerForDelegate(ItemSetStackDelegate),
                     TeamShareConfigure = Marshal.GetFunctionPointerForDelegate(TeamShareConfigureDelegate),
-                    TeamShareSetPlayer = Marshal.GetFunctionPointerForDelegate(TeamShareSetPlayerDelegate)
+                    TeamShareSetPlayer = Marshal.GetFunctionPointerForDelegate(TeamShareSetPlayerDelegate),
+                    TimerStart = Marshal.GetFunctionPointerForDelegate(TimerStartDelegate),
+                    TimerStop = Marshal.GetFunctionPointerForDelegate(TimerStopDelegate),
+                    OnlinePlayers = Marshal.GetFunctionPointerForDelegate(OnlinePlayersDelegate),
+                    MapMarkerAdd = Marshal.GetFunctionPointerForDelegate(MapMarkerAddDelegate),
+                    MapMarkerUpdate = Marshal.GetFunctionPointerForDelegate(MapMarkerUpdateDelegate)
                 };
                 var mem = Marshal.AllocHGlobal(Marshal.SizeOf<Interop.BrHostApi>());
                 Marshal.StructureToPtr(api, mem, false);
@@ -161,7 +172,7 @@ namespace BetterRusted.Native
         /// <summary>Calls br_plugin_on_hook with arguments marshalled for the duration of the call.</summary>
         public static unsafe BRHookResult Dispatch(NativePlugin plugin, int hook, ulong steamId, string? playerName, string? text, int channel,
             ulong otherSteamId, ulong entityNetId, string? prefab, float x, float y, float z, long amount = 0, int kind = 0,
-            HookOutputs? outputs = null)
+            HookOutputs? outputs = null, ulong ownerId = 0, float ax = 0, float ay = 0, float az = 0)
         {
             var onHook = plugin.OnHook;
             if (onHook == null || !plugin.IsLoaded)
@@ -191,7 +202,11 @@ namespace BetterRusted.Native
                     Y = y,
                     Z = z,
                     Amount = amount,
-                    Kind = kind
+                    Kind = kind,
+                    OwnerId = ownerId,
+                    AttackerX = ax,
+                    AttackerY = ay,
+                    AttackerZ = az
                 };
                 var prevPlugin = _hookPlugin;
                 var prevOutputs = _hookOutputs;
@@ -446,6 +461,11 @@ namespace BetterRusted.Native
                         break;
                     case 16:
                         reg = BRHooks.WorldPrefabSpawn.Subscribe(ctx, w => Dispatch(p, 16, 0, null, w.Category, 0, 0, 0, w.Path, w.X, w.Y, w.Z), priority);
+                        break;
+                    case 18:
+                        reg = BRHooks.EntityDamage.Subscribe(ctx, d => Dispatch(p, 18, d.VictimPlayerId, null, d.DamageType, 0, d.AttackerId,
+                            d.VictimNetId, d.VictimPrefab, d.X, d.Y, d.Z, (long)Math.Round(d.Amount), (int)d.VictimKind, null,
+                            d.VictimOwnerId, d.AttackerX, d.AttackerY, d.AttackerZ), priority);
                         break;
                     case 17:
                         reg = BRHooks.WorldGenMonument.Subscribe(ctx, w => Dispatch(p, 17, 0, null, w.Category, 0, 0, 0, w.Path, 0, 0, 0), priority);
@@ -920,7 +940,8 @@ namespace BetterRusted.Native
                         ["x"] = m.X,
                         ["y"] = m.Y,
                         ["z"] = m.Z,
-                        ["rotY"] = m.RotationY
+                        ["rotY"] = m.RotationY,
+                        ["radius"] = m.Radius
                     });
                 }
                 WriteBuffer(outBuffer, BRJson.Serialize(list));
@@ -1092,6 +1113,114 @@ namespace BetterRusted.Native
             return World(p, "item_set_stack", w =>
             {
                 w.SetItemStack(item, size);
+                return Interop.Ok;
+            });
+        }
+
+        private static int TimerStart(ulong self, double seconds, int repeat, IntPtr fn, IntPtr userData, IntPtr outId)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (fn == IntPtr.Zero || double.IsNaN(seconds) || seconds < 0.05 || seconds > 86400)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return Guard(() =>
+            {
+                var callback = Marshal.GetDelegateForFunctionPointer<Interop.TimerFn>(fn);
+                var id = ++_nextTimer;
+                var generation = p.Generation;
+                Action tick = () =>
+                {
+                    if (p.IsLoaded && p.Generation == generation)
+                    {
+                        callback(userData, p.Handle, id);
+                    }
+                };
+                var timer = repeat != 0 ? BRServices.Timers.Every(p.Context!, seconds, tick) : BRServices.Timers.Once(p.Context!, seconds, tick);
+                p.TimerCallbacks.Add(callback);
+                p.Timers[id] = timer;
+                if (outId != IntPtr.Zero)
+                {
+                    Marshal.WriteInt64(outId, (long)id);
+                }
+                return Interop.Ok;
+            }, p, "timer_start");
+        }
+
+        private static int TimerStop(ulong self, ulong id)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (!p.Timers.TryGetValue(id, out var timer))
+            {
+                return Interop.ErrNotFound;
+            }
+            timer.Destroy();
+            p.Timers.Remove(id);
+            return Interop.Ok;
+        }
+
+        private static int OnlinePlayers(ulong self, IntPtr outBuffer)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (outBuffer == IntPtr.Zero)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return Guard(() =>
+            {
+                var list = new List<object?>();
+                foreach (var pl in BRServices.Game.OnlinePlayers)
+                {
+                    list.Add(new JsonObject { ["id"] = pl.SteamId, ["name"] = pl.Name });
+                }
+                WriteBuffer(outBuffer, BRJson.Serialize(list));
+                return Interop.Ok;
+            }, p, "online_players");
+        }
+
+        private static int MapMarkerAdd(ulong self, float x, float z, float radius, uint rgb, float alpha, IntPtr outId)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (float.IsNaN(x) || float.IsNaN(z) || !(radius > 0) || radius > 10000 || rgb > 0xFFFFFF)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "map_marker_add", w =>
+            {
+                var id = w.AddMapMarker(x, z, radius, rgb, alpha);
+                if (outId != IntPtr.Zero)
+                {
+                    Marshal.WriteInt64(outId, (long)id);
+                }
+                return Interop.Ok;
+            });
+        }
+
+        private static int MapMarkerUpdate(ulong self, ulong netId, float radius, uint rgb, float alpha)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (!(radius > 0) || radius > 10000 || rgb > 0xFFFFFF)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "map_marker_update", w =>
+            {
+                w.UpdateMapMarker(netId, radius, rgb, alpha);
                 return Interop.Ok;
             });
         }
