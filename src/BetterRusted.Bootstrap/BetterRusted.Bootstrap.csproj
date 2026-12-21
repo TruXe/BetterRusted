@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RootNamespace>BetterRusted.Bootstrap</RootNamespace>
+    <RustAvailable Condition="Exists('$(RustManagedDir)\Assembly-CSharp.dll')">true</RustAvailable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\BetterRusted.Core\BetterRusted.Core.csproj" />
+    <ProjectReference Include="..\BetterRusted.Data\BetterRusted.Data.csproj" />
+    <ProjectReference Include="..\BetterRusted.Admin\BetterRusted.Admin.csproj" />
+    <ProjectReference Include="..\BetterRusted.CSharp\BetterRusted.CSharp.csproj" />
+    <ProjectReference Include="..\BetterRusted.Native\BetterRusted.Native.csproj" />
+  </ItemGroup>
+  <!-- The HarmonyMods entry point needs the game's assemblies; without them only the game-independent host is built. -->
+  <ItemGroup Condition="'$(RustAvailable)' == 'true'">
+    <ProjectReference Include="..\BetterRusted.Rust\BetterRusted.Rust.csproj" />
+    <Reference Include="0Harmony" HintPath="$(RustManagedDir)\0Harmony.dll" Private="false" />
+    <Reference Include="Rust.Harmony" HintPath="$(RustManagedDir)\Rust.Harmony.dll" Private="false" />
+    <Reference Include="UnityEngine.CoreModule" HintPath="$(RustManagedDir)\UnityEngine.CoreModule.dll" Private="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(RustAvailable)' != 'true'">
+    <Compile Remove="Rust\**" />
+  </ItemGroup>
+  <Target Name="WarnNoRust" BeforeTargets="Build" Condition="'$(RustAvailable)' != 'true'">
+    <Warning Text="RustDedicated Managed assemblies not found at '$(RustManagedDir)'. Building BetterRusted.Bootstrap without the HarmonyMods entry point. Pass -p:RustManagedDir=&lt;path&gt; to build it." />
+  </Target>
+</Project>

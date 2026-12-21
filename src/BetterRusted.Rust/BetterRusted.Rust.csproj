@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Game integration. Compiles only against a RustDedicated install: pass -p:RustManagedDir=<server>\RustDedicated_Data\Managed.
+    Every game assembly is referenced (not copied) except framework facades that would conflict with netstandard2.1.
+  -->
+  <PropertyGroup>
+    <RootNamespace>BetterRusted.Rust</RootNamespace>
+    <RustAvailable Condition="Exists('$(RustManagedDir)\Assembly-CSharp.dll')">true</RustAvailable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\BetterRusted.Core\BetterRusted.Core.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(RustAvailable)' == 'true'">
+    <GameAssembly Include="$(RustManagedDir)\*.dll"
+                  Exclude="$(RustManagedDir)\mscorlib.dll;$(RustManagedDir)\netstandard.dll;$(RustManagedDir)\System.dll;$(RustManagedDir)\System.*.dll;$(RustManagedDir)\Microsoft.*.dll;$(RustManagedDir)\Mono.*.dll;$(RustManagedDir)\BetterRusted.*.dll" />
+    <Reference Include="@(GameAssembly)" Private="false" />
+  </ItemGroup>
+  <!-- Without the game assemblies the project compiles nothing, so a solution build still succeeds; Bootstrap does not reference it then. -->
+  <ItemGroup Condition="'$(RustAvailable)' != 'true'">
+    <Compile Remove="**\*.cs" />
+  </ItemGroup>
+  <Target Name="WarnNoRust" BeforeTargets="Build" Condition="'$(RustAvailable)' != 'true'">
+    <Warning Text="BetterRusted.Rust skipped: RustDedicated Managed assemblies not found at '$(RustManagedDir)'. Pass -p:RustManagedDir=&lt;server&gt;\RustDedicated_Data\Managed." />
+  </Target>
+</Project>

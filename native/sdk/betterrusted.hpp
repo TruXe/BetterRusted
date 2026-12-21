@@ -1,0 +1,307 @@
+// Header-only C++17 convenience layer over betterrusted_api.h.
+// Exceptions never cross the C boundary: every export and callback generated here catches them and logs.
+#ifndef BETTERRUSTED_HPP
+#define BETTERRUSTED_HPP
+
+#include "betterrusted_api.h"
+
+#include <cstdint>
+#include <exception>
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace betterrusted {
+
+enum class LogLevel : int32_t { Debug = BR_LOG_DEBUG, Info = BR_LOG_INFO, Warning = BR_LOG_WARNING, Error = BR_LOG_ERROR };
+
+enum class Hook : int32_t {
+    ServerInit = BR_HOOK_SERVER_INIT,
+    ServerReady = BR_HOOK_SERVER_READY,
+    ServerShutdown = BR_HOOK_SERVER_SHUTDOWN,
+    PlayerConnecting = BR_HOOK_PLAYER_CONNECTING,
+    PlayerConnected = BR_HOOK_PLAYER_CONNECTED,
+    PlayerDisconnected = BR_HOOK_PLAYER_DISCONNECTED,
+    PlayerChat = BR_HOOK_PLAYER_CHAT,
+    ConsoleCommand = BR_HOOK_CONSOLE_COMMAND,
+    EntitySpawned = BR_HOOK_ENTITY_SPAWNED,
+    EntityKilled = BR_HOOK_ENTITY_KILLED,
+    PlayerDeath = BR_HOOK_PLAYER_DEATH
+};
+
+enum class HookResult : int32_t { Continue = BR_HOOK_CONTINUE, Cancel = BR_HOOK_CANCEL };
+
+inline std::string_view View(const br_string& s) noexcept {
+    return s.data == nullptr ? std::string_view() : std::string_view(s.data, s.len);
+}
+
+// Read-only view of one hook call. Valid only inside Plugin::OnHook.
+class HookArgs {
+public:
+    explicit HookArgs(const br_hook_args& raw) noexcept : raw_(raw) {}
+
+    Hook Id() const noexcept { return static_cast<Hook>(raw_.hook); }
+    uint64_t SteamId() const noexcept { return raw_.steam_id; }
+    std::string_view PlayerName() const noexcept { return View(raw_.player_name); }
+    std::string_view Text() const noexcept { return View(raw_.text); }
+    br_chat_channel Channel() const noexcept { return static_cast<br_chat_channel>(raw_.channel); }
+    uint64_t OtherSteamId() const noexcept { return raw_.other_steam_id; }
+    uint64_t EntityNetId() const noexcept { return raw_.entity_net_id; }
+    std::string_view EntityPrefab() const noexcept { return View(raw_.entity_prefab); }
+    float X() const noexcept { return raw_.x; }
+    float Y() const noexcept { return raw_.y; }
+    float Z() const noexcept { return raw_.z; }
+
+private:
+    const br_hook_args& raw_;
+};
+
+class Host;
+
+// One command invocation. Valid only inside the handler.
+class CommandCall {
+public:
+    CommandCall(Host& host, uint64_t invocation, uint64_t caller, std::vector<std::string_view> args) noexcept
+        : host_(host), invocation_(invocation), caller_(caller), args_(std::move(args)) {}
+
+    uint64_t CallerSteamId() const noexcept { return caller_; }
+    bool IsServer() const noexcept { return caller_ == 0; }
+    const std::vector<std::string_view>& Args() const noexcept { return args_; }
+    void Reply(std::string_view text) const;
+
+private:
+    Host& host_;
+    uint64_t invocation_;
+    uint64_t caller_;
+    std::vector<std::string_view> args_;
+};
+
+using CommandHandler = std::function<void(const CommandCall&)>;
+
+// Wraps the host function table. Every method returns false / std::nullopt on failure instead of throwing.
+class Host {
+public:
+    void Attach(const br_host_api* api, br_plugin_handle self) noexcept {
+        api_ = api;
+        self_ = self;
+    }
+
+    void Detach() noexcept {
+        api_ = nullptr;
+        self_ = 0;
+        commands_.clear();
+    }
+
+    bool Attached() const noexcept { return api_ != nullptr; }
+
+    void Log(LogLevel level, std::string_view message) const noexcept {
+        if (api_ != nullptr) {
+            api_->log(self_, static_cast<int32_t>(level), message.data(), message.size());
+        }
+    }
+
+    bool Subscribe(Hook hook, int32_t priority = 0) const noexcept {
+        return api_ != nullptr && api_->subscribe_hook(self_, static_cast<int32_t>(hook), priority) == BR_OK;
+    }
+
+    bool RegisterPermission(std::string_view permission) const noexcept {
+        return api_ != nullptr && api_->register_permission(self_, permission.data(), permission.size()) == BR_OK;
+    }
+
+    bool HasPermission(uint64_t steamId, std::string_view permission) const noexcept {
+        return api_ != nullptr && api_->has_permission(self_, steamId, permission.data(), permission.size()) == 1;
+    }
+
+    // steamId 0 broadcasts to everyone.
+    bool SendChat(uint64_t steamId, std::string_view text) const noexcept {
+        return api_ != nullptr && api_->send_chat(self_, steamId, text.data(), text.size()) == BR_OK;
+    }
+
+    std::optional<std::string> RunConsole(std::string_view command) const {
+        if (api_ == nullptr) {
+            return std::nullopt;
+        }
+        br_buffer out{nullptr, 0};
+        if (api_->run_console(self_, command.data(), command.size(), &out) != BR_OK) {
+            return std::nullopt;
+        }
+        return TakeBuffer(out);
+    }
+
+    std::optional<std::string> Get(std::string_view key) const {
+        if (api_ == nullptr) {
+            return std::nullopt;
+        }
+        br_buffer out{nullptr, 0};
+        if (api_->kv_get(self_, key.data(), key.size(), &out) != BR_OK) {
+            return std::nullopt;
+        }
+        return TakeBuffer(out);
+    }
+
+    bool Set(std::string_view key, std::string_view value) const noexcept {
+        return api_ != nullptr && api_->kv_set(self_, key.data(), key.size(), value.data(), value.size()) == BR_OK;
+    }
+
+    bool Delete(std::string_view key) const noexcept {
+        return api_ != nullptr && api_->kv_delete(self_, key.data(), key.size()) == BR_OK;
+    }
+
+    // isChat: true registers /name in chat, false a console command.
+    bool RegisterCommand(std::string_view name, bool isChat, CommandHandler handler, std::string_view permission = {}) {
+        if (api_ == nullptr) {
+            return false;
+        }
+        auto entry = std::make_unique<CommandEntry>(CommandEntry{this, std::move(handler)});
+        const int32_t rc = api_->register_command(self_, isChat ? 1 : 0, name.data(), name.size(), permission.data(),
+                                                  permission.size(), &Host::Trampoline, entry.get());
+        if (rc != BR_OK) {
+            return false;
+        }
+        commands_.push_back(std::move(entry));
+        return true;
+    }
+
+    void ReplyTo(uint64_t invocation, std::string_view text) const noexcept {
+        if (api_ != nullptr) {
+            api_->command_reply(self_, invocation, text.data(), text.size());
+        }
+    }
+
+private:
+    struct CommandEntry {
+        Host* host;
+        CommandHandler handler;
+    };
+
+    std::string TakeBuffer(br_buffer& buffer) const {
+        std::string result;
+        if (buffer.data != nullptr) {
+            try {
+                result.assign(buffer.data, buffer.len);
+            } catch (...) {
+                api_->free_buffer(&buffer);
+                throw;
+            }
+        }
+        api_->free_buffer(&buffer);
+        return result;
+    }
+
+    static void BR_CALL Trampoline(void* userData, br_plugin_handle, uint64_t invocation, uint64_t caller,
+                                   const br_string* args, uint32_t argCount) noexcept {
+        auto* entry = static_cast<CommandEntry*>(userData);
+        if (entry == nullptr) {
+            return;
+        }
+        try {
+            std::vector<std::string_view> views;
+            views.reserve(argCount);
+            for (uint32_t i = 0; i < argCount; ++i) {
+                views.push_back(View(args[i]));
+            }
+            CommandCall call(*entry->host, invocation, caller, std::move(views));
+            entry->handler(call);
+        } catch (const std::exception& ex) {
+            entry->host->Log(LogLevel::Error, std::string("Command handler threw: ") + ex.what());
+        } catch (...) {
+            entry->host->Log(LogLevel::Error, "Command handler threw a non-standard exception");
+        }
+    }
+
+    const br_host_api* api_ = nullptr;
+    br_plugin_handle self_ = 0;
+    std::vector<std::unique_ptr<CommandEntry>> commands_;
+};
+
+inline void CommandCall::Reply(std::string_view text) const { host_.ReplyTo(invocation_, text); }
+
+// Base class for plugins defined with BR_PLUGIN.
+class Plugin {
+public:
+    virtual ~Plugin() = default;
+
+    // Subscribe hooks and register commands here. Return false to abort loading.
+    virtual bool OnInit(Host& host) = 0;
+
+    virtual void OnShutdown(Host&) {}
+
+    virtual HookResult OnHook(Host&, const HookArgs&) { return HookResult::Continue; }
+};
+
+namespace detail {
+struct Runtime {
+    Host host;
+    std::unique_ptr<Plugin> plugin;
+};
+
+inline Runtime& State() {
+    static Runtime runtime;
+    return runtime;
+}
+}  // namespace detail
+
+}  // namespace betterrusted
+
+// Defines the four required exports for a Plugin subclass. Use once per shared library.
+#define BR_PLUGIN(PluginType, Name, Version, Author, Description)                                                   \
+    extern "C" BR_EXPORT const br_plugin_meta* BR_CALL br_plugin_info(void) {                                       \
+        static const br_plugin_meta meta = {sizeof(br_plugin_meta), BR_API_VERSION, Name, Version, Author,          \
+                                            Description};                                                           \
+        return &meta;                                                                                               \
+    }                                                                                                               \
+    extern "C" BR_EXPORT int32_t BR_CALL br_plugin_init(const br_host_api* host, br_plugin_handle self) {           \
+        if (host == nullptr || host->api_version != BR_API_VERSION || host->struct_size < sizeof(br_host_api)) {    \
+            return BR_ERR_INVALID_ARGUMENT;                                                                         \
+        }                                                                                                           \
+        auto& state = ::betterrusted::detail::State();                                                              \
+        state.host.Attach(host, self);                                                                              \
+        try {                                                                                                       \
+            state.plugin = std::make_unique<PluginType>();                                                          \
+            if (!state.plugin->OnInit(state.host)) {                                                                \
+                state.plugin.reset();                                                                               \
+                state.host.Detach();                                                                                \
+                return BR_ERR_INTERNAL;                                                                             \
+            }                                                                                                       \
+            return BR_OK;                                                                                           \
+        } catch (const std::exception& ex) {                                                                        \
+            state.host.Log(::betterrusted::LogLevel::Error, std::string("OnInit threw: ") + ex.what());             \
+        } catch (...) {                                                                                             \
+            state.host.Log(::betterrusted::LogLevel::Error, "OnInit threw a non-standard exception");               \
+        }                                                                                                           \
+        state.plugin.reset();                                                                                       \
+        state.host.Detach();                                                                                        \
+        return BR_ERR_INTERNAL;                                                                                     \
+    }                                                                                                               \
+    extern "C" BR_EXPORT void BR_CALL br_plugin_shutdown(void) {                                                    \
+        auto& state = ::betterrusted::detail::State();                                                              \
+        try {                                                                                                       \
+            if (state.plugin) {                                                                                     \
+                state.plugin->OnShutdown(state.host);                                                               \
+            }                                                                                                       \
+        } catch (...) {                                                                                             \
+            state.host.Log(::betterrusted::LogLevel::Error, "OnShutdown threw");                                    \
+        }                                                                                                           \
+        state.plugin.reset();                                                                                       \
+        state.host.Detach();                                                                                        \
+    }                                                                                                               \
+    extern "C" BR_EXPORT int32_t BR_CALL br_plugin_on_hook(const br_hook_args* args) {                              \
+        auto& state = ::betterrusted::detail::State();                                                              \
+        if (args == nullptr || !state.plugin || args->struct_size < sizeof(br_hook_args)) {                         \
+            return BR_HOOK_CONTINUE;                                                                                \
+        }                                                                                                           \
+        try {                                                                                                       \
+            return static_cast<int32_t>(state.plugin->OnHook(state.host, ::betterrusted::HookArgs(*args)));         \
+        } catch (const std::exception& ex) {                                                                        \
+            state.host.Log(::betterrusted::LogLevel::Error, std::string("OnHook threw: ") + ex.what());             \
+        } catch (...) {                                                                                             \
+            state.host.Log(::betterrusted::LogLevel::Error, "OnHook threw a non-standard exception");               \
+        }                                                                                                           \
+        return BR_HOOK_CONTINUE;                                                                                    \
+    }
+
+#endif

@@ -1,0 +1,161 @@
+# Installing BetterRusted
+
+BetterRusted runs inside the RustDedicated process. It adds one DLL to the server's `HarmonyMods/` folder and keeps everything else under `<server root>/betterrusted/`. It never writes to `RustDedicated_Data/`.
+
+The game integration (Harmony patch targets, `IHarmonyModHooks`, the game API in `RustGameServer`) is UNVERIFIED against a real server build. Run the checks in "First start" on a staging server before production.
+
+## Requirements
+
+| Component | Version | Notes |
+|---|---|---|
+| RustDedicated | current build with `HarmonyMods/` support | Windows x64 or Linux x64 |
+| .NET SDK | 8.0 | build machine only |
+| .NET runtime | 8.0 | on the server, for the C# plugin compiler only; not needed if the compiler is published self-contained or no `.cs` plugins are used |
+| MySQL | 8.0 | InnoDB, `utf8mb4` |
+| CMake + C++17 compiler | 3.16+, MSVC 2019+ / GCC 9+ / Clang 10+ | only to build native plugins |
+
+## 1. Build
+
+On a machine with the .NET 8 SDK and a copy of the server's `RustDedicated_Data/Managed` folder:
+
+```bash
+dotnet build BetterRusted.sln -c Release -p:RustManagedDir=/path/to/rustserver/RustDedicated_Data/Managed
+```
+
+```bash
+dotnet test tests/BetterRusted.Tests -c Release
+```
+
+```bash
+dotnet publish src/BetterRusted.Bootstrap -c Release -p:RustManagedDir=/path/to/rustserver/RustDedicated_Data/Managed -o out/lib
+```
+
+```bash
+dotnet publish src/BetterRusted.Compiler -c Release -r linux-x64 --self-contained false -o out/lib/compiler/linux-x64
+```
+
+Use `-r win-x64` and `out/lib/compiler/win-x64` for a Windows server. Add `-p:SelfContained=true` (and drop `--self-contained false`) to ship the compiler with its own runtime, about 70 MB, so the server needs no .NET installation.
+
+Without `RustManagedDir` the solution still builds and tests run, but `BetterRusted.Rust` and the HarmonyMods entry point are skipped with a warning.
+
+## 2. Lay out the files
+
+```
+<server root>/
+  HarmonyMods/
+    BetterRusted.Bootstrap.dll          from out/lib
+  betterrusted/
+    lib/                                everything else from out/lib, except BetterRusted.Bootstrap.dll
+      compiler/linux-x64/               or win-x64, from the compiler publish
+    plugins/                            C# plugins (.cs, .dll)
+    native/                             native plugins (.so, .dll)
+    config/                             created on first start
+    logs/                               created on first start
+```
+
+Only `BetterRusted.Bootstrap.dll` goes into `HarmonyMods/`. The server loads every DLL in that folder as a mod; the framework DLLs are resolved from `betterrusted/lib/` by the bootstrap.
+
+`out/lib` also contains `System.Buffers.dll`, `System.Memory.dll`, `System.Numerics.Vectors.dll`, `System.Runtime.CompilerServices.Unsafe.dll` and `System.Diagnostics.DiagnosticSource.dll`. When the server's `Managed/` folder already has an assembly with the same name, the server's copy is used and the one in `lib/` is ignored. Delete the duplicates from `lib/` if you prefer a clean folder.
+
+On Linux, make the compiler executable:
+
+```bash
+chmod +x betterrusted/lib/compiler/linux-x64/BetterRusted.Compiler
+```
+
+## 3. MySQL
+
+```sql
+CREATE DATABASE betterrusted CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER 'betterrusted'@'127.0.0.1' IDENTIFIED BY 'choose-a-long-random-password';
+GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, DROP, REFERENCES ON betterrusted.* TO 'betterrusted'@'127.0.0.1';
+```
+
+The tables are created by the embedded migrations on first start and recorded in `schema_migrations`. A changed migration checksum stops migration and leaves the database offline with an error in the log; the game keeps running.
+
+If MySQL is unreachable, the server still starts. The panel's API answers 503 until the database is back, plugins see `BRDataUnavailableException`, and logs and chat history buffer in memory (up to 50 000 rows) until the connection returns.
+
+## 4. First start
+
+Start the server. `betterrusted/config/betterrusted.json` is created with defaults and comments. Stop the server, set the MySQL password and review the other keys, then start again. Check the server console for:
+
+- `BetterRusted ... starting in ...`
+- `MySQL online (...)`
+- `Created default admin panel account admin/admin. It must be changed at first login.`
+- `Listening on http://0.0.0.0:8777/`
+- `Game integration installed: N patches applied, M failed`
+
+`M failed` above 0 means a patch target does not match this game build; the log names each one. That hook stays inactive; everything else works.
+
+Open `http://<server>:8777/`, log in as `admin` / `admin` and set a new password. No other action is possible until you do, and the server logs a warning every 10 minutes while the initial password is unchanged. The account is created only when the `admin_users` table is empty.
+
+## 5. Firewall
+
+The panel listens on TCP 8777, separate from the game, query and RCON ports. Expose it only to administrators.
+
+Linux (ufw):
+
+```bash
+sudo ufw allow from 203.0.113.0/24 to any port 8777 proto tcp
+```
+
+Windows:
+
+```powershell
+New-NetFirewallRule -DisplayName "BetterRusted admin" -Direction Inbound -Protocol TCP -LocalPort 8777 -RemoteAddress 203.0.113.0/24 -Action Allow
+```
+
+Plain HTTP sends the session cookie in clear text. On anything but a trusted LAN, either set `admin.tls.pfxPath` (section 6) or bind to `127.0.0.1` and put a TLS reverse proxy in front.
+
+## 6. Configuration reference
+
+`betterrusted/config/betterrusted.json` accepts `//` and `/* */` comments. Keys marked restart apply after a server restart; the others can also be changed live in the panel's Settings page (owner role).
+
+| Key | Default | Restart | Description |
+|---|---|---|---|
+| `admin.enabled` | `true` | yes | Serve the admin panel. |
+| `admin.bind` | `0.0.0.0` | yes | Listen address. `127.0.0.1` for local only (reverse proxy). |
+| `admin.port` | `8777` | yes | Panel TCP port. |
+| `admin.tls.pfxPath` | empty | yes | PKCS#12 certificate, absolute or relative to `betterrusted/`. Empty serves plain HTTP. |
+| `admin.tls.pfxPassword` | empty | yes | Password of the `.pfx` file. |
+| `mysql.host` | `127.0.0.1` | yes | MySQL host. |
+| `mysql.port` | `3306` | yes | MySQL port. |
+| `mysql.database` | `betterrusted` | yes | Database name; must exist. |
+| `mysql.user` | `betterrusted` | yes | MySQL user. |
+| `mysql.password` | empty | yes | MySQL password. |
+| `mysql.maxPoolSize` | `16` | yes | Maximum pooled connections. |
+| `logLevel` | `Info` | no | `Debug`, `Info`, `Warning` or `Error`. |
+| `frameBudgetMs` | `2` | no | Main-thread milliseconds per frame for queued work. |
+| `metricsIntervalSeconds` | `10` | no | Dashboard sample interval. |
+| `historyRetentionDays` | `30` | no | Days of chat, console and metric history kept. `0` keeps everything. |
+
+The file contains the MySQL and certificate passwords. Restrict it to the account that runs the server:
+
+```bash
+chmod 600 betterrusted/config/betterrusted.json
+```
+
+Logs are written to `betterrusted/logs/` (daily files, 20 MB parts, 14 days kept). Values that look like passwords, tokens or cookies are redacted before they are written anywhere.
+
+## 7. Plugins
+
+- C#: copy `.cs` or `.dll` files into `betterrusted/plugins/`. Try `samples/csharp/HelloWorld.cs`.
+- Native: build with CMake (PLUGIN_API_CPP.md) and copy the library into `betterrusted/native/`.
+
+Both folders are watched; new, changed and deleted files are loaded, reloaded and unloaded while the server runs.
+
+## 8. After a Rust update
+
+1. Copy the new `RustDedicated_Data/Managed` to the build machine and rebuild with `-p:RustManagedDir=...`. A compile error in `BetterRusted.Rust` names the game member that changed.
+2. Start a staging server and read the `Game integration installed` line. A failed patch lists the patch class in the error; update the target in `src/BetterRusted.Rust/Patches/` and its UNVERIFIED note.
+3. Replace `HarmonyMods/BetterRusted.Bootstrap.dll` and `betterrusted/lib/BetterRusted.Rust.dll`. The other framework DLLs only change when BetterRusted itself changes.
+
+C# plugins that use only the BetterRusted API need no change. Plugins that use game types directly recompile automatically at startup and report errors if the game API moved.
+
+## 9. Upgrading BetterRusted
+
+Stop the server, replace `HarmonyMods/BetterRusted.Bootstrap.dll` and the contents of `betterrusted/lib/`, start the server. New migrations apply automatically. Keep `config/`, `plugins/` and `native/`.
+
+## 10. Uninstall
+
+Delete `HarmonyMods/BetterRusted.Bootstrap.dll` and `betterrusted/`. Drop the MySQL database if the data is no longer needed.
