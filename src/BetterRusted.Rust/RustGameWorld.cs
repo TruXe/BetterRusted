@@ -423,6 +423,20 @@ namespace BetterRusted.Rust
         }
 
         /// <inheritdoc />
+        public void ConfigureTeamShare(BRTeamShareKinds kinds, bool defaultEnabled)
+        {
+            MainThread.Assert("ConfigureTeamShare");
+            Patches.TeamShare.Configure(kinds, defaultEnabled);
+        }
+
+        /// <inheritdoc />
+        public void SetTeamShare(ulong steamId, bool enabled)
+        {
+            MainThread.Assert("SetTeamShare");
+            Patches.TeamShare.SetPlayer(steamId, enabled);
+        }
+
+        /// <inheritdoc />
         public IReadOnlyList<BREntityInfo> FindEntities(float x, float y, float z, float radius)
         {
             MainThread.Assert("FindEntities");

@@ -105,6 +105,8 @@ namespace BetterRusted.Native
             public IntPtr VendingAddOrders;
             public IntPtr Items;
             public IntPtr ItemSetStack;
+            public IntPtr TeamShareConfigure;
+            public IntPtr TeamShareSetPlayer;
         }
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -193,6 +195,12 @@ namespace BetterRusted.Native
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int TerrainHeightFn(ulong self, float x, float z, IntPtr outY);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int TeamShareConfigureFn(ulong self, uint kinds, int defaultEnabled);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int TeamShareSetPlayerFn(ulong self, ulong steamId, int enabled);
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int ItemSetStackFn(ulong self, IntPtr shortname, UIntPtr len, int size);

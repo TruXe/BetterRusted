@@ -304,6 +304,15 @@ public:
         return Has(offsetof(br_host_api, item_set_stack)) && api_->item_set_stack(self_, shortname.data(), shortname.size(), size) == BR_OK;
     }
 
+    // kinds: BR_SHARE_* flags, 0 turns sharing off.
+    bool TeamShareConfigure(uint32_t kinds, bool defaultEnabled) const noexcept {
+        return Has(offsetof(br_host_api, team_share_configure)) && api_->team_share_configure(self_, kinds, defaultEnabled ? 1 : 0) == BR_OK;
+    }
+
+    bool TeamShareSetPlayer(uint64_t steamId, bool enabled) const noexcept {
+        return Has(offsetof(br_host_api, team_share_set_player)) && api_->team_share_set_player(self_, steamId, enabled ? 1 : 0) == BR_OK;
+    }
+
 private:
     // True when the host table has the member at this offset (ABI 1.1 members are absent on 1.0 hosts).
     bool Has(size_t offset) const noexcept { return api_ != nullptr && api_->struct_size >= offset + sizeof(void*); }

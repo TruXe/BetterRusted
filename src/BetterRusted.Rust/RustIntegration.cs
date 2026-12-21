@@ -46,7 +46,19 @@ namespace BetterRusted.Rust
             typeof(WorldPrefabPatch),
             typeof(VendingTransactionPatch),
             typeof(WorldGenSpawnPatch),
-            typeof(WorldGenPriorityPatch)
+            typeof(WorldGenPriorityPatch),
+            typeof(TeamShareCupboardIdPatch),
+            typeof(TeamShareCupboardPlayerPatch),
+            typeof(TeamShareTurretIdPatch),
+            typeof(TeamShareTurretPlayerPatch),
+            typeof(TeamShareCodeLockOpenPatch),
+            typeof(TeamShareCodeLockClosePatch),
+            typeof(TeamShareCodeLockPermissionPatch),
+            typeof(TeamShareCodeLockSavePatch),
+            typeof(TeamShareKeyLockPatch),
+            typeof(TeamShareTeamAddPatch),
+            typeof(TeamShareTeamRemovePatch),
+            typeof(TeamShareTeamDisbandPatch)
         };
 
         /// <summary>Installs the driver and patches. Main thread.</summary>

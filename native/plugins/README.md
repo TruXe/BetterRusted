@@ -23,4 +23,6 @@ panel (Plugins > Config) and press Reload.
 
 | BetterStacks | Item stack sizes x2 (`Multiplier`), with per-category multipliers, exact per-item sizes and exclusions; always computed from the game's original sizes, restored on unload. | `betterstacks.info <item>` (console) |
 
+| GroupShare | Shares tool cupboard, code lock, key lock and auto turret authorization within a team: team mates count as authorized wherever a sharing member is, including buildings built before, and lose it when they leave the team. Players switch sharing of their own authorizations with `/groupshare [on\|off]` (stored in MySQL). Messages are configurable (Czech by default). | `/groupshare` |
+
 Removing Bandit Camp also removes its vanilla shops and the Airwolf vendor there; BetterMap's ranch vendors replace the latter.

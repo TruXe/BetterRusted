@@ -215,6 +215,16 @@ namespace BetterRusted.Game
         /// <summary>Sets an item's stack size (1 to 1,000,000). The original size is remembered and reported by <see cref="Items"/>.</summary>
         void SetItemStack(string shortname, int size);
 
+        /// <summary>
+        /// Team authorization sharing: a player counts as authorized on the given kinds when a team mate who shares is authorized
+        /// there. Applies to everything already built; None turns it off. <paramref name="defaultEnabled"/> is whether players
+        /// share until <see cref="SetTeamShare"/> says otherwise.
+        /// </summary>
+        void ConfigureTeamShare(BRTeamShareKinds kinds, bool defaultEnabled);
+
+        /// <summary>Whether a player's authorizations are shared with their team.</summary>
+        void SetTeamShare(ulong steamId, bool enabled);
+
         /// <summary>Networked entities within <paramref name="radius"/> metres of a point; real players excluded, NPCs included.</summary>
         IReadOnlyList<BREntityInfo> FindEntities(float x, float y, float z, float radius);
 
@@ -226,6 +236,22 @@ namespace BetterRusted.Game
 
         /// <summary>Sets the vanilla auth level (like ownerid / moderatorid / removeowner), saves users.cfg and updates an online player.</summary>
         void SetAuthLevel(ulong steamId, string name, int level);
+    }
+
+    /// <summary>What team authorization sharing covers.</summary>
+    [Flags]
+    public enum BRTeamShareKinds : uint
+    {
+        /// <summary>Nothing (sharing off).</summary>
+        None = 0,
+        /// <summary>Tool cupboards (building, upgrading, cupboard access).</summary>
+        ToolCupboards = 1,
+        /// <summary>Code locks (doors, boxes).</summary>
+        CodeLocks = 2,
+        /// <summary>Key locks (shared with the lock owner's team).</summary>
+        KeyLocks = 4,
+        /// <summary>Auto turrets do not target team mates of authorized players.</summary>
+        Turrets = 8
     }
 
     /// <summary>Kinds of resource gain reported by <see cref="Hooks.BRHooks.GatherItem"/>.</summary>

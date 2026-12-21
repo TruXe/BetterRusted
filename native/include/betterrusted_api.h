@@ -21,7 +21,7 @@
  * Revisions (BR_API_VERSION stays 1; members are only appended, so check struct_size before using newer ones):
  *  - 1.0: br_hook_args 104 bytes, br_host_api 104 bytes.
  *  - 1.1: hooks 12-16; br_hook_args gains amount/kind (120 bytes); br_host_api gains hook outputs, config, groups,
- *         items, CUI, containers, entities, monuments, player state, terrain height, entity search, vending and item stacks (272 bytes). BR_HOST_API_SIZE_1_1 tells them apart.
+ *         items, CUI, containers, entities, monuments, player state, terrain height, entity search, vending, item stacks and team sharing (288 bytes). BR_HOST_API_SIZE_1_1 tells them apart.
  */
 #ifndef BETTERRUSTED_API_H
 #define BETTERRUSTED_API_H
@@ -110,6 +110,14 @@ typedef enum br_item_container {
     BR_CONTAINER_BELT = 1,
     BR_CONTAINER_WEAR = 2
 } br_item_container;
+
+/* Flags for team_share_configure. */
+typedef enum br_team_share {
+    BR_SHARE_TOOL_CUPBOARDS = 1,
+    BR_SHARE_CODE_LOCKS = 2,
+    BR_SHARE_KEY_LOCKS = 4,
+    BR_SHARE_TURRETS = 8
+} br_team_share;
 
 /* Non-negative results of give_item and container_add besides BR_OK. */
 #define BR_ITEM_DROPPED 1            /* give_item: inventory full, item dropped at the player's feet */
@@ -293,10 +301,18 @@ typedef struct br_host_api {
 
     /* Sets an item's stack size (1-1000000). "originalStack" in items keeps the game's value, so scaling is never compounded. */
     int32_t (BR_CALL* item_set_stack)(br_plugin_handle self, const char* shortname, size_t len, int32_t size);
+
+    /* Team authorization sharing: a player counts as authorized on the br_team_share kinds when a team mate who shares is
+       authorized there (existing buildings included; nothing is written to entities). kinds 0 turns it off.
+       default_enabled: whether players share until team_share_set_player says otherwise. */
+    int32_t (BR_CALL* team_share_configure)(br_plugin_handle self, uint32_t kinds, int32_t default_enabled);
+
+    /* Whether this player's authorizations are shared with their team. */
+    int32_t (BR_CALL* team_share_set_player)(br_plugin_handle self, uint64_t steam_id, int32_t enabled);
 } br_host_api;
 
 #define BR_HOST_API_SIZE_1_0 (offsetof(br_host_api, free_buffer) + sizeof(void*))
-#define BR_HOST_API_SIZE_1_1 (offsetof(br_host_api, item_set_stack) + sizeof(void*))
+#define BR_HOST_API_SIZE_1_1 (offsetof(br_host_api, team_share_set_player) + sizeof(void*))
 
 /* Static plugin metadata returned by br_plugin_info. */
 typedef struct br_plugin_meta {

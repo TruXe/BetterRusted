@@ -60,6 +60,8 @@ namespace BetterRusted.Native
         private static readonly Interop.IdStringFn VendingAddOrdersDelegate = VendingAddOrders;
         private static readonly Interop.OutFn ItemsDelegate = Items;
         private static readonly Interop.ItemSetStackFn ItemSetStackDelegate = ItemSetStack;
+        private static readonly Interop.TeamShareConfigureFn TeamShareConfigureDelegate = TeamShareConfigure;
+        private static readonly Interop.TeamShareSetPlayerFn TeamShareSetPlayerDelegate = TeamShareSetPlayer;
 
         /// <summary>Outputs a plugin may set while one hook call is dispatched to it.</summary>
         internal sealed class HookOutputs
@@ -125,7 +127,9 @@ namespace BetterRusted.Native
                     VendingOrders = Marshal.GetFunctionPointerForDelegate(VendingOrdersDelegate),
                     VendingAddOrders = Marshal.GetFunctionPointerForDelegate(VendingAddOrdersDelegate),
                     Items = Marshal.GetFunctionPointerForDelegate(ItemsDelegate),
-                    ItemSetStack = Marshal.GetFunctionPointerForDelegate(ItemSetStackDelegate)
+                    ItemSetStack = Marshal.GetFunctionPointerForDelegate(ItemSetStackDelegate),
+                    TeamShareConfigure = Marshal.GetFunctionPointerForDelegate(TeamShareConfigureDelegate),
+                    TeamShareSetPlayer = Marshal.GetFunctionPointerForDelegate(TeamShareSetPlayerDelegate)
                 };
                 var mem = Marshal.AllocHGlobal(Marshal.SizeOf<Interop.BrHostApi>());
                 Marshal.StructureToPtr(api, mem, false);
@@ -1088,6 +1092,40 @@ namespace BetterRusted.Native
             return World(p, "item_set_stack", w =>
             {
                 w.SetItemStack(item, size);
+                return Interop.Ok;
+            });
+        }
+
+        private static int TeamShareConfigure(ulong self, uint kinds, int defaultEnabled)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if ((kinds & ~15u) != 0)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "team_share_configure", w =>
+            {
+                w.ConfigureTeamShare((BRTeamShareKinds)kinds, defaultEnabled != 0);
+                return Interop.Ok;
+            });
+        }
+
+        private static int TeamShareSetPlayer(ulong self, ulong steamId, int enabled)
+        {
+            if (!TryGet(self, true, out var p, out var err))
+            {
+                return err;
+            }
+            if (steamId == 0)
+            {
+                return Interop.ErrInvalidArgument;
+            }
+            return World(p, "team_share_set_player", w =>
+            {
+                w.SetTeamShare(steamId, enabled != 0);
                 return Interop.Ok;
             });
         }
