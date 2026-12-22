@@ -1,0 +1,78 @@
+# End-to-end Linux check (manual): installs RustDedicated through SteamCMD, builds and installs BetterRusted with install.sh
+# (including native plugins and the hook check), starts the server with MySQL and the Oxide samples, and checks the log.
+# Takes 20-40 minutes and downloads the full dedicated server, so it runs only when started by hand or when this file changes.
+name: e2e-linux
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/e2e-linux.yml
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci-root
+          MYSQL_DATABASE: betterrusted
+          MYSQL_USER: betterrusted
+          MYSQL_PASSWORD: ci-password
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci-root"
+          --health-interval=5s --health-timeout=5s --health-retries=40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /opt/ghc /usr/share/swift /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: SteamCMD dependencies
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update -q
+          sudo apt-get install -y -q lib32gcc-s1
+      - name: Install server and BetterRusted (install.sh)
+        run: bash installer/install.sh --server-dir "$HOME/rust" --steamcmd-dir "$HOME/steamcmd" --native-plugins
+      - name: Updater check (updater.sh)
+        run: bash installer/updater.sh --server-dir "$HOME/rust" --steamcmd-dir "$HOME/steamcmd" --check-only
+      - name: Configure
+        run: |
+          br="$HOME/rust/betterrusted"
+          mkdir -p "$br/config" "$br/oxide/plugins"
+          printf '{ "mysql": { "host": "127.0.0.1", "port": 3306, "database": "betterrusted", "user": "betterrusted", "password": "ci-password" } }\n' > "$br/config/betterrusted.json"
+          cp samples/oxide/*.cs "$br/oxide/plugins/"
+          cat "$HOME/rust/betterrusted/logs/hookcheck.log" | tail -n 1
+      - name: Start the server and check the log
+        run: |
+          cd "$HOME/rust"
+          nohup ./start-server.sh +server.worldsize 1000 +server.seed 4242 -logfile "$HOME/rust/server.log" >/dev/null 2>&1 &
+          for i in $(seq 1 480); do
+            if grep -q "Server startup complete" server.log 2>/dev/null; then break; fi
+            if ! pgrep -x RustDedicated >/dev/null; then echo "server exited"; tail -n 80 server.log; exit 1; fi
+            sleep 5
+          done
+          sleep 90
+          grep -E "patches applied|Hook manifest|Oxide compatibility|MySQL online|Startup complete|Server startup complete" server.log
+          echo "native plugins loaded: $(grep -c 'Loaded native' server.log)"
+          echo "oxide plugins loaded: $(grep -c '(Oxide)' server.log)"
+          grep -q "patches applied, 0 failed" server.log
+          grep -qE "Hook manifest: [0-9]+ entries resolved \([0-9]+ hooks\), 0 unresolved" server.log
+          grep -q "Server startup complete" server.log
+          test "$(grep -c 'Loaded native' server.log)" -ge 10
+          test "$(grep -c '(Oxide)' server.log)" -ge 5
+          ! grep -qE "FieldAccessException|MethodAccessException|Crash!!!" server.log
+          echo "e2e ok"
+      - name: Server log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-log
+          path: |
+            ~/rust/server.log
+            ~/rust/betterrusted/logs/
