@@ -247,8 +247,12 @@ installer/updater.sh --server-dir ~/rustserver --uninstall-systemd
 ```
 
 The service uses `KillMode=process` so the game server it restarts outside the timer run keeps running. Without systemd, run
-the script from cron every 15 minutes (`*/15 * * * * /path/to/updater.sh --server-dir /path/to/server`). Not yet run on a Linux
-server.
+the script from cron every 15 minutes (`*/15 * * * * /path/to/updater.sh --server-dir /path/to/server`).
+
+Linux is checked by two GitHub Actions workflows: `linux` (every push: native plugins with GCC and Clang, warnings as errors;
+ShellCheck; `updater.sh` wipe mode on a test folder) and `e2e-linux` (manual: SteamCMD server install, `install.sh` with
+`--native-plugins`, `updater.sh --check-only`, server start with MySQL and the Oxide samples, log checks). The update countdown and
+the systemd timer have not been exercised on Linux.
 
 ## 9. Upgrading BetterRusted
 

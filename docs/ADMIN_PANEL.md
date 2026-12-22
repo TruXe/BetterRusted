@@ -183,5 +183,5 @@ A scheduled wipe gives players a countdown (10 minutes; BetterUpdate's banner wh
 the scheduled time the server starts `betterrusted/tools/updater.ps1 -Wipe map|full -Seed ...` on Windows or
 `betterrusted/tools/updater.sh --wipe ... --seed ...` on Linux (both deployed by the installer), saves and quits. The updater waits for the server to exit, moves the map and save files (map wipe) or also the blueprint
 database (full wipe) to `<server parent>/backups/wipe-<time>/`, writes the new seed into the start script, starts MySQL if it is
-not running and starts the server. Wipes that were due while the server was down are marked *missed* and not run late. The Linux
-path (updater.sh) has not been run on a Linux server yet.
+not running and starts the server. Wipes that were due while the server was down are marked *missed* and not run late. updater.sh's
+wipe mode is tested on Linux in CI; a scheduled wipe on a Linux server has not been run end to end.
