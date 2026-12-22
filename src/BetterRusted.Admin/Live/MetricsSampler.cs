@@ -58,6 +58,7 @@ namespace BetterRusted.Admin.Live
                     var task = MainThread.Run(() => BRServices.Game.GetStats());
                     if (await Task.WhenAny(task, Task.Delay(5000)).ConfigureAwait(false) != task)
                     {
+                        task.Observe();
                         BRLog.Warning("Metrics", "Main thread did not answer within 5 s; sample skipped");
                         return;
                     }

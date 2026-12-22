@@ -189,9 +189,9 @@ namespace BetterRusted.Hooks
             return wrap((Func<BRHookResult>)Delegate.CreateDelegate(typeof(Func<BRHookResult>), target, method));
         }
 
-        private protected bool OnFailure(Entry entry, long ticks, Exception ex)
+        private protected bool OnFailure(Entry entry, ProfileStart start, Exception ex)
         {
-            entry.Stats.Record(ticks, true);
+            entry.Stats.Record(start, true);
             BRLog.Error(entry.Owner.Name, "Hook " + Name + " threw", ex);
             if (entry.Stats.Suspended)
             {
@@ -199,8 +199,6 @@ namespace BetterRusted.Hooks
             }
             return false;
         }
-
-        private protected static long Now() => Stopwatch.GetTimestamp();
 
         private static int CompareEntries(Entry a, Entry b)
         {
@@ -272,7 +270,7 @@ namespace BetterRusted.Hooks
                 {
                     continue;
                 }
-                var t0 = Now();
+                var t0 = BRProfiler.Begin();
                 BRHookResult r;
                 try
                 {
@@ -280,10 +278,10 @@ namespace BetterRusted.Hooks
                 }
                 catch (Exception ex)
                 {
-                    OnFailure(e, Now() - t0, ex);
+                    OnFailure(e, t0, ex);
                     continue;
                 }
-                e.Stats.Record(Now() - t0, false);
+                e.Stats.Record(t0, false);
                 if (Cancellable && r.StopsDispatch)
                 {
                     return r;
@@ -316,7 +314,7 @@ namespace BetterRusted.Hooks
                 {
                     continue;
                 }
-                var t0 = Now();
+                var t0 = BRProfiler.Begin();
                 BRHookResult r;
                 try
                 {
@@ -324,10 +322,10 @@ namespace BetterRusted.Hooks
                 }
                 catch (Exception ex)
                 {
-                    OnFailure(e, Now() - t0, ex);
+                    OnFailure(e, t0, ex);
                     continue;
                 }
-                e.Stats.Record(Now() - t0, false);
+                e.Stats.Record(t0, false);
                 if (Cancellable && r.StopsDispatch)
                 {
                     return r;
@@ -375,7 +373,7 @@ namespace BetterRusted.Hooks
                 {
                     continue;
                 }
-                var t0 = Now();
+                var t0 = BRProfiler.Begin();
                 BRHookResult r;
                 try
                 {
@@ -383,10 +381,10 @@ namespace BetterRusted.Hooks
                 }
                 catch (Exception ex)
                 {
-                    OnFailure(e, Now() - t0, ex);
+                    OnFailure(e, t0, ex);
                     continue;
                 }
-                e.Stats.Record(Now() - t0, false);
+                e.Stats.Record(t0, false);
                 if (Cancellable && r.StopsDispatch)
                 {
                     return r;
@@ -434,7 +432,7 @@ namespace BetterRusted.Hooks
                 {
                     continue;
                 }
-                var t0 = Now();
+                var t0 = BRProfiler.Begin();
                 BRHookResult r;
                 try
                 {
@@ -442,10 +440,10 @@ namespace BetterRusted.Hooks
                 }
                 catch (Exception ex)
                 {
-                    OnFailure(e, Now() - t0, ex);
+                    OnFailure(e, t0, ex);
                     continue;
                 }
-                e.Stats.Record(Now() - t0, false);
+                e.Stats.Record(t0, false);
                 if (Cancellable && r.StopsDispatch)
                 {
                     return r;

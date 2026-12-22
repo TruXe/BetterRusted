@@ -26,6 +26,9 @@ param(
     [switch]$SelfContainedCompiler,
     [switch]$SkipBetterRusted,
     [switch]$NoStartScript,
+    [switch]$SkipHookCheck,
+    [switch]$NativePlugins,
+    [switch]$StrictHooks,
     [switch]$Force
 )
 
@@ -124,6 +127,43 @@ function Invoke-DotNet([string[]]$Arguments, [string]$Failure) {
     if ($LASTEXITCODE -ne 0) { Stop-Install $Failure }
 }
 
+# Resolves every hook manifest entry and hand-written patch target against the game build. Manifest hooks are resolved
+# at server start, so a failing entry only disables that hook; the report goes to betterrusted\logs\hookcheck.log.
+# With -StrictHooks a failure stops the install and the previous BetterRusted build stays deployed.
+$script:HookReport = $null
+function Test-Hooks([string]$lib) {
+    Write-Step 'Checking hook targets against the game build'
+    $tool = Join-Path $Stage 'hookverify'
+    Invoke-DotNet @('build', (Join-Path $Source 'tools\BetterRusted.HookVerify'), '-c', 'Release', '-nologo', '-v', 'quiet',
+        "-p:RustManagedDir=$ManagedDir", '-o', $tool) 'Hook checker build failed.'
+    $manifests = @(Get-ChildItem -LiteralPath (Join-Path $Source 'src\BetterRusted.Rust\Hooks\manifest') -Filter '*.json' | ForEach-Object { $_.FullName })
+    $report = & (Join-Path $tool 'BetterRusted.HookVerify.exe') verify $ManagedDir @manifests --patches (Join-Path $lib 'BetterRusted.Rust.dll')
+    $code = $LASTEXITCODE
+    $script:HookReport = $report
+    $summary = $report | Where-Object { $_ -like 'Hook verification:*' } | Select-Object -Last 1
+    if ($code -eq 0) {
+        Write-Step $summary
+        return
+    }
+    $report | Where-Object { $_ -like 'FAIL*' } | Select-Object -First 20 | ForEach-Object { Write-Warn $_ }
+    if ($StrictHooks) { Stop-Install "$summary. -StrictHooks is set: nothing was deployed." }
+    Write-Warn "$summary. The failing hooks stay inactive on this game build; everything else works."
+}
+
+# Builds native/plugins with CMake (Visual Studio or any generator CMake finds) into the stage (-NativePlugins only).
+function Build-NativePlugins {
+    if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) { Stop-Install '-NativePlugins needs cmake.' }
+    Write-Step 'Building native plugins'
+    $build = Join-Path $Stage 'native-build'
+    & cmake -S (Join-Path $Source 'native\plugins') -B $build | Out-Null
+    if ($LASTEXITCODE -ne 0) { Stop-Install 'CMake configure failed.' }
+    & cmake --build $build --config Release
+    if ($LASTEXITCODE -ne 0) { Stop-Install 'Native plugin build failed.' }
+    $out = Join-Path $Stage 'betterrusted\native'
+    New-Item -ItemType Directory -Force -Path $out | Out-Null
+    Copy-Item -Path (Join-Path $build 'out\*.dll') -Destination $out
+}
+
 function Build-Package {
     if (-not (Get-Command dotnet -ErrorAction SilentlyContinue)) {
         Stop-Install 'The .NET 8 SDK is required to build BetterRusted (or pass -Package).'
@@ -139,6 +179,8 @@ function Build-Package {
     if (-not (Test-Path -LiteralPath (Join-Path $lib 'BetterRusted.Rust.dll'))) {
         Stop-Install "BetterRusted.Rust was not built; the game assemblies in $ManagedDir were not found or did not compile."
     }
+
+    if (-not $SkipHookCheck) { Test-Hooks $lib }
 
     $selfContained = if ($SelfContainedCompiler) { 'true' } else { 'false' }
     Write-Step 'Building the C# plugin compiler'
@@ -175,6 +217,7 @@ try {
     }
     else {
         Build-Package
+        if ($NativePlugins) { Build-NativePlugins }
     }
 
     if (-not (Test-Path -LiteralPath (Join-Path $Stage 'HarmonyMods\BetterRusted.Bootstrap.dll'))) { Stop-Install 'Package has no HarmonyMods\BetterRusted.Bootstrap.dll.' }
@@ -205,6 +248,28 @@ try {
     Copy-Item -LiteralPath (Join-Path $Stage 'HarmonyMods\BetterRusted.Bootstrap.dll') -Destination (Join-Path $ServerDir 'HarmonyMods') -Force
     $stagePdb = Join-Path $Stage 'HarmonyMods\BetterRusted.Bootstrap.pdb'
     if (Test-Path -LiteralPath $stagePdb) { Copy-Item -LiteralPath $stagePdb -Destination (Join-Path $ServerDir 'HarmonyMods') -Force }
+    # Native plugins: replaced files are copied to betterrusted\backups\native-<time>; the server hot-reloads changed libraries.
+    $stagedNative = Join-Path $Stage 'betterrusted\native'
+    if (Test-Path -LiteralPath $stagedNative) {
+        $nativeBackup = Join-Path $br ('backups\native-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+        foreach ($f in Get-ChildItem -LiteralPath $stagedNative -Filter '*.dll') {
+            $dest = Join-Path $br ('native\' + $f.Name)
+            if (Test-Path -LiteralPath $dest) {
+                New-Item -ItemType Directory -Force -Path $nativeBackup | Out-Null
+                Copy-Item -LiteralPath $dest -Destination $nativeBackup -Force
+            }
+            Copy-Item -LiteralPath $f.FullName -Destination $dest -Force
+        }
+        Write-Step "Native plugins deployed to $(Join-Path $br 'native')"
+    }
+
+    # The wipe scheduler starts updater.ps1 -Wipe from the server; keep a copy next to the deployed framework.
+    $tools = Join-Path $br 'tools'
+    New-Item -ItemType Directory -Force -Path $tools | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Source 'installer\updater.ps1') -Destination $tools -Force -ErrorAction SilentlyContinue
+    if ($script:HookReport) {
+        Set-Content -LiteralPath (Join-Path $br 'logs\hookcheck.log') -Value $script:HookReport -Encoding UTF8
+    }
     Write-Step "BetterRusted deployed to $ServerDir"
 }
 finally {

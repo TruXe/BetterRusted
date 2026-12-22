@@ -1,4 +1,5 @@
 using BetterRusted.Game;
+using BetterRusted.Rust.Hooks;
 using HarmonyLib;
 
 namespace BetterRusted.Rust.Patches
@@ -18,14 +19,22 @@ namespace BetterRusted.Rust.Patches
     [HarmonyPatch(typeof(ServerMgr), "OpenConnection")]
     internal static class ServerOpenConnectionPatch
     {
-        private static void Postfix() => RustIntegration.Safe("ServerReady", BRGamePipeline.ServerReady);
+        private static void Postfix()
+        {
+            RustIntegration.Safe("ServerReady", BRGamePipeline.ServerReady);
+            DerivedHooks.Raise(DerivedHooks.ServerInitialized, true);
+        }
     }
 
     /// <summary>Server shutdown: unload plugins and flush data while the game is still intact. UNVERIFIED target.</summary>
     [HarmonyPatch(typeof(ServerMgr), "Shutdown")]
     internal static class ServerShutdownPatch
     {
-        private static void Prefix() => RustIntegration.Safe("Shutdown", RustIntegration.Shutdown);
+        private static void Prefix()
+        {
+            DerivedHooks.Raise(DerivedHooks.ServerShutdown);
+            RustIntegration.Safe("Shutdown", RustIntegration.Shutdown);
+        }
     }
 
     /// <summary>
@@ -41,6 +50,16 @@ namespace BetterRusted.Rust.Patches
             string? reject = null;
             RustIntegration.Safe("PlayerConnecting", () =>
                 reject = BRGamePipeline.PlayerConnecting(connection.userid, connection.username ?? string.Empty, StripPort(connection.ipaddress)));
+            if (reject == null)
+            {
+                var ip = StripPort(connection.ipaddress);
+                reject = DerivedHooks.LoginRejection(DerivedHooks.Raise(DerivedHooks.ClientLogin, connection)) ??
+                         DerivedHooks.LoginRejection(DerivedHooks.Raise(DerivedHooks.UserLogin, connection.username ?? string.Empty, connection.userid.ToString(), ip));
+                if (reject == null)
+                {
+                    DerivedHooks.Raise(DerivedHooks.UserApproved, connection.username ?? string.Empty, connection.userid.ToString(), ip);
+                }
+            }
             if (reject == null)
             {
                 return true;
@@ -74,6 +93,7 @@ namespace BetterRusted.Rust.Patches
                 var p = BRGameObjects.GetOrCreatePlayer(c.userid, __instance.displayName ?? string.Empty, ConnectionApprovalPatch.StripPort(c.ipaddress), __instance);
                 BRGamePipeline.PlayerConnected(p);
             });
+            DerivedHooks.Raise(DerivedHooks.PlayerConnected, __instance);
         }
     }
 
@@ -86,6 +106,10 @@ namespace BetterRusted.Rust.Patches
     {
         private static void Prefix(string strReason, Network.Connection connection)
         {
+            if (connection.player is BasePlayer leaving)
+            {
+                DerivedHooks.Raise(DerivedHooks.PlayerDisconnected, leaving, strReason ?? string.Empty);
+            }
             RustIntegration.Safe("PlayerDisconnected", () =>
             {
                 var p = BRGameObjects.TryGetPlayer(connection.userid);

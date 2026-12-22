@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Oxide/uMod compatibility: the Oxide API surface (Oxide.Core, Oxide.Plugins, Oxide.Game.Rust.*) implemented on BetterRusted,
+    plus the runtime that compiles and loads unmodified Oxide plugins from betterrusted/plugins/oxide. Compiles only against a
+    RustDedicated install (pass -p:RustManagedDir=<server>\RustDedicated_Data\Managed), like BetterRusted.Rust.
+  -->
+  <PropertyGroup>
+    <RootNamespace>Oxide</RootNamespace>
+    <Nullable>disable</Nullable>
+    <!-- C# 14 extension members: BasePlayer.IPlayer, which Oxide adds to the game type. -->
+    <LangVersion>latest</LangVersion>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <RustAvailable Condition="Exists('$(RustManagedDir)\Assembly-CSharp.dll')">true</RustAvailable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\BetterRusted.Core\BetterRusted.Core.csproj" />
+    <ProjectReference Include="..\BetterRusted.CSharp\BetterRusted.CSharp.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(RustAvailable)' == 'true'">
+    <GameAssembly Include="$(RustManagedDir)\*.dll"
+                  Exclude="$(RustManagedDir)\mscorlib.dll;$(RustManagedDir)\netstandard.dll;$(RustManagedDir)\System.dll;$(RustManagedDir)\System.*.dll;$(RustManagedDir)\Microsoft.*.dll;$(RustManagedDir)\Mono.*.dll;$(RustManagedDir)\BetterRusted.*.dll" />
+    <Reference Include="@(GameAssembly)" Private="false" />
+    <!-- The publicizer uses the game's copy of Mono.Cecil (excluded from GameAssembly with the other Mono.* files). -->
+    <Reference Include="Mono.Cecil" HintPath="$(RustManagedDir)\Mono.Cecil.dll" Private="false" />
+    <Reference Include="Mono.Cecil.Rocks" HintPath="$(RustManagedDir)\Mono.Cecil.Rocks.dll" Private="false" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(RustAvailable)' != 'true'">
+    <Compile Remove="**\*.cs" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="BetterRusted.Bootstrap" />
+  </ItemGroup>
+</Project>

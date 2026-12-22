@@ -428,6 +428,12 @@ namespace BetterRusted.CSharp
                 e.Info.Author = meta.Author;
                 e.Info.Description = meta.Description;
                 e.Info.Dependencies = declaredDeps;
+                var manifestProblems = new List<string>();
+                e.Info.Capabilities = BRPluginManifest.ReadCapabilities(e.Info.FilePath, manifestProblems);
+                foreach (var problem in manifestProblems)
+                {
+                    BRLog.Warning(e.Info.Name, problem);
+                }
                 instance.Attach(context, e.Info);
                 BindHooks(instance, type, context);
                 instance.CallOnLoad();
@@ -467,9 +473,11 @@ namespace BetterRusted.CSharp
             }
         }
 
-        private static void BindHooks(BetterPlugin instance, Type type, BRPluginContext context)
+        internal static void BindHooks(BetterPlugin instance, Type type, BRPluginContext context)
         {
             const BindingFlags flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly;
+            // Manifest hooks (raw game arguments): all overloads of one name share one subscription, chosen per call by argument types.
+            var gameHooks = new Dictionary<string, (List<MethodInfo> methods, int priority)>(StringComparer.Ordinal);
             for (var t = type; t != null && t != typeof(BetterPlugin); t = t.BaseType)
             {
                 foreach (var m in t.GetMethods(flags))
@@ -479,8 +487,19 @@ namespace BetterRusted.CSharp
                     {
                         foreach (var a in attrs)
                         {
-                            var slot = BRHooks.Find(a.Hook) ?? throw new InvalidOperationException("Unknown hook '" + a.Hook + "' on " + m.Name);
-                            context.Track(slot.SubscribeMethod(context, m, instance, a.Priority));
+                            var slot = BRHooks.Find(a.Hook);
+                            if (slot != null)
+                            {
+                                context.Track(slot.SubscribeMethod(context, m, instance, a.Priority));
+                            }
+                            else if (GameHooks.Find(a.Hook) != null)
+                            {
+                                AddGameHook(gameHooks, a.Hook, m, a.Priority);
+                            }
+                            else
+                            {
+                                throw new InvalidOperationException("Unknown hook '" + a.Hook + "' on " + m.Name);
+                            }
                         }
                         continue;
                     }
@@ -489,8 +508,26 @@ namespace BetterRusted.CSharp
                     {
                         context.Track(byName.SubscribeMethod(context, m, instance, 0));
                     }
+                    else if (GameHooks.Find(m.Name) != null && HookInvoker.IsBindable(m))
+                    {
+                        AddGameHook(gameHooks, m.Name, m, 0);
+                    }
                 }
             }
+            foreach (var kv in gameHooks)
+            {
+                context.Track(GameHooks.Find(kv.Key)!.Subscribe(context, HookInvoker.ForMethods(kv.Value.methods, instance), kv.Value.priority));
+            }
+        }
+
+        private static void AddGameHook(Dictionary<string, (List<MethodInfo> methods, int priority)> map, string hook, MethodInfo m, int priority)
+        {
+            if (!map.TryGetValue(hook, out var entry))
+            {
+                entry = (new List<MethodInfo>(), priority);
+            }
+            entry.methods.Add(m);
+            map[hook] = (entry.methods, Math.Max(entry.priority, priority));
         }
 
         private void UnloadWithDependents(Entry e, List<Entry> unloadedDependents)

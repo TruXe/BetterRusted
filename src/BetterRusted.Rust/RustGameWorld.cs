@@ -438,7 +438,9 @@ namespace BetterRusted.Rust
             marker.EnableSaving(false);
             marker.Spawn();
             marker.SendUpdate();
-            return marker.net?.ID.Value ?? 0;
+            var id = marker.net?.ID.Value ?? 0;
+            Markers[id] = new BRMapMarkerInfo { NetId = id, X = x, Z = z, Radius = radius, Rgb = rgb, Alpha = alpha };
+            return id;
         }
 
         /// <inheritdoc />
@@ -448,6 +450,12 @@ namespace BetterRusted.Rust
             var marker = Find(netId) as MapMarkerGenericRadius ?? throw new ArgumentException("Entity " + netId + " is not a radius map marker");
             ApplyMarker(marker, radius, rgb, alpha);
             marker.SendUpdate();
+            if (Markers.TryGetValue(netId, out var info))
+            {
+                info.Radius = radius;
+                info.Rgb = rgb;
+                info.Alpha = alpha;
+            }
         }
 
         private static void ApplyMarker(MapMarkerGenericRadius marker, float radius, uint rgb, float alpha)

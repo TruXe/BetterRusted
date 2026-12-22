@@ -212,12 +212,14 @@ namespace BetterRusted.Native
                 var prevOutputs = _hookOutputs;
                 _hookPlugin = plugin;
                 _hookOutputs = outputs;
+                var guard = NativeCrashGuard.Enter(plugin.Info.Name, hook);
                 try
                 {
                     result = onHook((IntPtr)(&args));
                 }
                 finally
                 {
+                    NativeCrashGuard.Exit(guard);
                     _hookPlugin = prevPlugin;
                     _hookOutputs = prevOutputs;
                 }
@@ -244,6 +246,24 @@ namespace BetterRusted.Native
             }
             error = Interop.Ok;
             return true;
+        }
+
+        /// <summary>
+        /// Capability check for host functions that change the game. Plugins without a manifest are unrestricted; a refused call
+        /// returns BR_ERR_UNAVAILABLE and is logged once per function.
+        /// </summary>
+        private static bool Allowed(NativePlugin plugin, string capability, string function)
+        {
+            var caps = plugin.Info.Capabilities;
+            if (caps == null || caps.Contains(capability))
+            {
+                return true;
+            }
+            if (plugin.DeniedLogged.Add(function))
+            {
+                BRLog.Warning(plugin.Info.Name, "Host call " + function + " refused: the plugin manifest does not declare the '" + capability + "' capability");
+            }
+            return false;
         }
 
         private static int Guard(Func<int> body, NativePlugin plugin, string operation)
@@ -278,6 +298,10 @@ namespace BetterRusted.Native
             if (!TryGet(self, true, out var p, out var err))
             {
                 return err;
+            }
+            if (!Allowed(p, "commands", "RegisterCommand"))
+            {
+                return Interop.ErrUnavailable;
             }
             if (fn == IntPtr.Zero ||
                 !Interop.TryReadString(name, nameLen, 64, out var cmdName) || cmdName.Length == 0 ||
@@ -334,7 +358,15 @@ namespace BetterRusted.Native
                         Marshal.StructureToPtr(new Interop.BrString { Data = mem, Len = (UIntPtr)bytes.Length }, argv + i * size, false);
                     }
                 }
-                callback(userData, p.Handle, invocation, ctx.Player?.SteamId ?? 0, argv, (uint)ctx.Args.Length);
+                var guard = NativeCrashGuard.Enter(p.Info.Name, -3);
+                try
+                {
+                    callback(userData, p.Handle, invocation, ctx.Player?.SteamId ?? 0, argv, (uint)ctx.Args.Length);
+                }
+                finally
+                {
+                    NativeCrashGuard.Exit(guard);
+                }
             }
             finally
             {
@@ -484,6 +516,10 @@ namespace BetterRusted.Native
             {
                 return err;
             }
+            if (!Allowed(p, "permissions", "RegisterPermission"))
+            {
+                return Interop.ErrUnavailable;
+            }
             if (!Interop.TryReadString(permission, len, 96, out var perm))
             {
                 return Interop.ErrInvalidArgument;
@@ -521,6 +557,10 @@ namespace BetterRusted.Native
             {
                 return err;
             }
+            if (!Allowed(p, "chat", "SendChat"))
+            {
+                return Interop.ErrUnavailable;
+            }
             if (!Interop.TryReadString(text, len, 4096, out var s))
             {
                 return Interop.ErrInvalidArgument;
@@ -547,6 +587,10 @@ namespace BetterRusted.Native
             if (!TryGet(self, true, out var p, out var err))
             {
                 return err;
+            }
+            if (!Allowed(p, "console", "RunConsole"))
+            {
+                return Interop.ErrUnavailable;
             }
             if (!Interop.TryReadString(command, len, 4096, out var cmd) || cmd.Length == 0)
             {
@@ -590,6 +634,10 @@ namespace BetterRusted.Native
             {
                 return err;
             }
+            if (!Allowed(p, "storage", "KvSet"))
+            {
+                return Interop.ErrUnavailable;
+            }
             if (!Interop.TryReadString(key, keyLen, 190, out var k) || k.Length == 0 ||
                 !Interop.TryReadString(value, valueLen, Interop.MaxValueBytes, out var v))
             {
@@ -621,6 +669,10 @@ namespace BetterRusted.Native
             if (!TryGet(self, true, out var p, out var err))
             {
                 return err;
+            }
+            if (!Allowed(p, "storage", "KvDelete"))
+            {
+                return Interop.ErrUnavailable;
             }
             if (!Interop.TryReadString(key, keyLen, 190, out var k) || k.Length == 0)
             {
@@ -781,6 +833,10 @@ namespace BetterRusted.Native
             {
                 return err;
             }
+            if (!Allowed(p, "items", "GiveItem"))
+            {
+                return Interop.ErrUnavailable;
+            }
             if (!Interop.TryReadString(shortname, len, 64, out var item) || item.Length == 0 || amount < 1 || container < 0 || container > 2)
             {
                 return Interop.ErrInvalidArgument;
@@ -793,6 +849,10 @@ namespace BetterRusted.Native
             if (!TryGet(self, true, out var p, out var err))
             {
                 return err;
+            }
+            if (!Allowed(p, "ui", "CuiAdd"))
+            {
+                return Interop.ErrUnavailable;
             }
             if (!Interop.TryReadString(json, len, Interop.MaxValueBytes, out var s) || s.Length == 0)
             {
@@ -810,6 +870,10 @@ namespace BetterRusted.Native
             if (!TryGet(self, true, out var p, out var err))
             {
                 return err;
+            }
+            if (!Allowed(p, "ui", "CuiDestroy"))
+            {
+                return Interop.ErrUnavailable;
             }
             if (!Interop.TryReadString(name, len, 256, out var s) || s.Length == 0)
             {
@@ -863,6 +927,10 @@ namespace BetterRusted.Native
             {
                 return err;
             }
+            if (!Allowed(p, "items", "ContainerSetAmount"))
+            {
+                return Interop.ErrUnavailable;
+            }
             if (slot < 0)
             {
                 return Interop.ErrInvalidArgument;
@@ -880,6 +948,10 @@ namespace BetterRusted.Native
             {
                 return err;
             }
+            if (!Allowed(p, "items", "ContainerAdd"))
+            {
+                return Interop.ErrUnavailable;
+            }
             if (!Interop.TryReadString(shortname, len, 64, out var item) || item.Length == 0 || amount < 1)
             {
                 return Interop.ErrInvalidArgument;
@@ -892,6 +964,10 @@ namespace BetterRusted.Native
             if (!TryGet(self, true, out var p, out var err))
             {
                 return err;
+            }
+            if (!Allowed(p, "entities", "SpawnEntity"))
+            {
+                return Interop.ErrUnavailable;
             }
             if (!Interop.TryReadString(prefab, len, 512, out var path) || path.Length == 0 ||
                 float.IsNaN(x) || float.IsNaN(y) || float.IsNaN(z) || float.IsNaN(rotY))
@@ -914,6 +990,10 @@ namespace BetterRusted.Native
             if (!TryGet(self, true, out var p, out var err))
             {
                 return err;
+            }
+            if (!Allowed(p, "entities", "KillEntity"))
+            {
+                return Interop.ErrUnavailable;
             }
             return World(p, "kill_entity", w => w.KillEntity(netId) ? Interop.Ok : Interop.ErrNotFound);
         }
@@ -1064,6 +1144,10 @@ namespace BetterRusted.Native
             {
                 return err;
             }
+            if (!Allowed(p, "vending", "VendingAddOrders"))
+            {
+                return Interop.ErrUnavailable;
+            }
             if (!TryParseOrders(p, json, len, out var spec, out var orders))
             {
                 return Interop.ErrInvalidArgument;
@@ -1106,6 +1190,10 @@ namespace BetterRusted.Native
             {
                 return err;
             }
+            if (!Allowed(p, "items", "ItemSetStack"))
+            {
+                return Interop.ErrUnavailable;
+            }
             if (!Interop.TryReadString(shortname, len, 64, out var item) || item.Length == 0 || size < 1 || size > 1000000)
             {
                 return Interop.ErrInvalidArgument;
@@ -1136,7 +1224,15 @@ namespace BetterRusted.Native
                 {
                     if (p.IsLoaded && p.Generation == generation)
                     {
-                        callback(userData, p.Handle, id);
+                        var guard = NativeCrashGuard.Enter(p.Info.Name, -4);
+                        try
+                        {
+                            callback(userData, p.Handle, id);
+                        }
+                        finally
+                        {
+                            NativeCrashGuard.Exit(guard);
+                        }
                     }
                 };
                 var timer = repeat != 0 ? BRServices.Timers.Every(p.Context!, seconds, tick) : BRServices.Timers.Once(p.Context!, seconds, tick);
@@ -1193,6 +1289,10 @@ namespace BetterRusted.Native
             {
                 return err;
             }
+            if (!Allowed(p, "map", "MapMarkerAdd"))
+            {
+                return Interop.ErrUnavailable;
+            }
             if (float.IsNaN(x) || float.IsNaN(z) || !(radius > 0) || radius > 10000 || rgb > 0xFFFFFF)
             {
                 return Interop.ErrInvalidArgument;
@@ -1214,6 +1314,10 @@ namespace BetterRusted.Native
             {
                 return err;
             }
+            if (!Allowed(p, "map", "MapMarkerUpdate"))
+            {
+                return Interop.ErrUnavailable;
+            }
             if (!(radius > 0) || radius > 10000 || rgb > 0xFFFFFF)
             {
                 return Interop.ErrInvalidArgument;
@@ -1231,6 +1335,10 @@ namespace BetterRusted.Native
             {
                 return err;
             }
+            if (!Allowed(p, "teams", "TeamShareConfigure"))
+            {
+                return Interop.ErrUnavailable;
+            }
             if ((kinds & ~15u) != 0)
             {
                 return Interop.ErrInvalidArgument;
@@ -1247,6 +1355,10 @@ namespace BetterRusted.Native
             if (!TryGet(self, true, out var p, out var err))
             {
                 return err;
+            }
+            if (!Allowed(p, "teams", "TeamShareSetPlayer"))
+            {
+                return Interop.ErrUnavailable;
             }
             if (steamId == 0)
             {
@@ -1301,6 +1413,10 @@ namespace BetterRusted.Native
             if (!TryGet(self, true, out var p, out var err))
             {
                 return err;
+            }
+            if (!Allowed(p, "vending", "VendingSetup"))
+            {
+                return Interop.ErrUnavailable;
             }
             if (!Interop.TryReadString(json, len, 65536, out var text) || text.Length == 0)
             {

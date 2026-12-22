@@ -195,6 +195,10 @@ namespace BetterRusted.Data
                 {
                     await Plugins.SyncAsync(await snapshot.ConfigureAwait(false)).ConfigureAwait(false);
                 }
+                else
+                {
+                    snapshot.Observe();
+                }
                 if (DateTime.UtcNow - _lastPurgeUtc > TimeSpan.FromHours(6))
                 {
                     _lastPurgeUtc = DateTime.UtcNow;

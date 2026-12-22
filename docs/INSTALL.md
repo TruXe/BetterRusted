@@ -221,6 +221,35 @@ C# plugins that use only the BetterRusted API need no change. Plugins that use g
 
 `-Install` registers a scheduled task for the current user (`-IntervalMinutes`, default 15). Only one updater runs at a time; everything is logged to `betterrusted/logs/updater.log` and each install to `betterrusted/logs/install-*.log`.
 
+### Hook check
+
+After building, the installer resolves every hook manifest entry and every hand-written patch target against the game's
+`Assembly-CSharp.dll` (tool: `tools/BetterRusted.HookVerify`) and writes the result to `betterrusted/logs/hookcheck.log`; the
+updater copies the summary into `updater.log`. A missing target only disables that hook, so the install continues and warns.
+`-StrictHooks` (`--strict-hooks`) stops the install instead and keeps the previous build; `-SkipHookCheck`
+(`--skip-hook-check`) skips the check.
+
+### Native plugins
+
+`-NativePlugins` (`--native-plugins` on Linux) also builds `native/plugins` with CMake and deploys the `.dll`/`.so` files to
+`betterrusted/native/` (replaced files are copied to `betterrusted/backups/native-<time>/`; the server hot-reloads them). It
+needs CMake and a C++17 compiler (MSVC, GCC or Clang).
+
+### Automatic updates (Linux)
+
+`installer/updater.sh` does the same as `updater.ps1` (needs `python3` for WebRCON, `flock`, `pgrep`):
+
+```bash
+installer/updater.sh --server-dir ~/rustserver --check-only
+installer/updater.sh --server-dir ~/rustserver --install-systemd     # systemd user timer, every 15 minutes
+loginctl enable-linger "$USER"                                        # keep the timer running without a login session
+installer/updater.sh --server-dir ~/rustserver --uninstall-systemd
+```
+
+The service uses `KillMode=process` so the game server it restarts outside the timer run keeps running. Without systemd, run
+the script from cron every 15 minutes (`*/15 * * * * /path/to/updater.sh --server-dir /path/to/server`). Not yet run on a Linux
+server.
+
 ## 9. Upgrading BetterRusted
 
 Stop the server, replace `HarmonyMods/BetterRusted.Bootstrap.dll` and the contents of `betterrusted/lib/`, start the server. New migrations apply automatically. Keep `config/`, `plugins/` and `native/`.

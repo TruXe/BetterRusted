@@ -1,0 +1,48 @@
+# Phase 6 check: builds the native plugins with GCC and Clang on Linux (-Wall -Wextra -Wpedantic) and checks the Linux scripts.
+# The managed code needs a RustDedicated install to build its game layer, so it is not part of this job.
+name: linux
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: |
+          if [ "${{ matrix.compiler }}" = clang ]; then export CXX=clang++; else export CXX=g++; fi
+          cmake -S native/plugins -B build/plugins -DCMAKE_BUILD_TYPE=Release -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+      - name: Build
+        run: cmake --build build/plugins -j "$(nproc)"
+      - name: Exports
+        run: |
+          for f in build/plugins/out/*.so; do
+            nm -D --defined-only "$f" | grep -q br_plugin_init || { echo "$f does not export br_plugin_init"; exit 1; }
+          done
+          ls -la build/plugins/out
+  scripts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shell syntax
+        run: for f in installer/*.sh tools/*.sh; do bash -n "$f"; done
+      - name: ShellCheck
+        run: shellcheck -S warning installer/install.sh installer/updater.sh tools/new-plugin.sh
+      - name: Wipe mode on a fake server
+        run: |
+          s=$(mktemp -d)/server; mkdir -p "$s/server/myid"
+          printf '#!/usr/bin/env bash\necho started > "$(dirname "$0")/started.txt"\n# ./RustDedicated \\\n  +server.identity "myid" \\\n  +server.seed 12345 "$@"\n' > "$s/start-server.sh"
+          chmod +x "$s/start-server.sh"
+          touch "$s/server/myid/proceduralmap.3000.1.270.map" "$s/server/myid/proceduralmap.3000.1.270.sav" "$s/server/myid/player.blueprints.5.db"
+          bash installer/updater.sh --server-dir "$s" --wipe map --seed 777 --backup-dir "$s/../backups"
+          sleep 2
+          test ! -e "$s/server/myid/proceduralmap.3000.1.270.map"
+          test -e "$s/server/myid/player.blueprints.5.db"
+          grep -q '+server.seed 777' "$s/start-server.sh"
+          test -e "$s/started.txt"
+          echo "wipe mode ok"

@@ -125,14 +125,18 @@ namespace BetterRusted.Timers
                 {
                     continue;
                 }
+                var started = Hooks.BRProfiler.Begin();
+                var failed = false;
                 try
                 {
                     t.Callback();
                 }
                 catch (Exception ex)
                 {
+                    failed = true;
                     BRLog.Error(t.Owner.Name, "Timer callback threw", ex);
                 }
+                Hooks.BRProfiler.For(t.Owner, "timers").Record(started, failed);
                 if (!t.Repeats || (t.RemainingRepetitions > 0 && --t.RemainingRepetitions == 0))
                 {
                     t.Destroyed = true;

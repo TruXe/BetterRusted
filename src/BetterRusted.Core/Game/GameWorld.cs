@@ -14,6 +14,50 @@ namespace BetterRusted.Game
         Wear = 2
     }
 
+    /// <summary>A radius map marker created by a plugin.</summary>
+    public sealed class BRMapMarkerInfo
+    {
+        /// <summary>Entity id.</summary>
+        public ulong NetId { get; set; }
+
+        /// <summary>World X.</summary>
+        public float X { get; set; }
+
+        /// <summary>World Z.</summary>
+        public float Z { get; set; }
+
+        /// <summary>Radius in meters.</summary>
+        public float Radius { get; set; }
+
+        /// <summary>Color as 0xRRGGBB.</summary>
+        public uint Rgb { get; set; }
+
+        /// <summary>Opacity 0-1.</summary>
+        public float Alpha { get; set; }
+    }
+
+    /// <summary>A connected player on the live map.</summary>
+    public sealed class BRMapPlayer
+    {
+        /// <summary>SteamID64.</summary>
+        public ulong SteamId { get; set; }
+
+        /// <summary>Display name.</summary>
+        public string Name { get; set; } = string.Empty;
+
+        /// <summary>World X.</summary>
+        public float X { get; set; }
+
+        /// <summary>World Z.</summary>
+        public float Z { get; set; }
+
+        /// <summary>Facing in degrees.</summary>
+        public float Yaw { get; set; }
+
+        /// <summary>True when dead.</summary>
+        public bool Dead { get; set; }
+    }
+
     /// <summary>One item stack in a container.</summary>
     public sealed class BRContainerItem
     {
@@ -163,6 +207,24 @@ namespace BetterRusted.Game
     /// </summary>
     public interface IGameWorld
     {
+        /// <summary>World size in meters (the map spans -size/2 to +size/2 on X and Z).</summary>
+        int WorldSize { get; }
+
+        /// <summary>Renders the map as a JPEG covering exactly the world square. Slow (seconds): cache the result.</summary>
+        byte[]? RenderMapImage(out int width, out int height);
+
+        /// <summary>Radius markers created through <see cref="AddMapMarker"/> that still exist.</summary>
+        IReadOnlyList<BRMapMarkerInfo> MapMarkers();
+
+        /// <summary>Connected players with their positions.</summary>
+        IReadOnlyList<BRMapPlayer> PlayerPositions();
+
+        /// <summary>Items of a player's container (online or sleeping); null when the player is not on the server.</summary>
+        IReadOnlyList<BRContainerItem>? GetPlayerItems(ulong steamId, BRItemContainer container);
+
+        /// <summary>Sets the stack size in a player's slot; 0 removes the item.</summary>
+        void SetPlayerItemAmount(ulong steamId, BRItemContainer container, int slot, int amount);
+
         /// <summary>Gives an item to a connected player. Returns false when it did not fit and was dropped instead.</summary>
         bool GiveItem(ulong steamId, string shortname, int amount, ulong skin, BRItemContainer container);
 

@@ -72,7 +72,7 @@ namespace BetterRusted.Data.Repositories
                     "VALUES (@n, @k, @v, @a, @d, @s, @e, @l, UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE " +
                     "kind = @k, version = @v, author = @a, description = @d, state = @s, last_error = @e, loaded_at = @l, updated_at = UTC_TIMESTAMP(3)", conn);
                 cmd.Parameters.AddWithValue("@n", p.Name);
-                cmd.Parameters.AddWithValue("@k", p.Kind == BRPluginKind.CSharp ? "csharp" : "native");
+                cmd.Parameters.AddWithValue("@k", p.Kind == BRPluginKind.Native ? "native" : "csharp");
                 cmd.Parameters.AddWithValue("@v", Cut(p.Version, 64));
                 cmd.Parameters.AddWithValue("@a", Cut(p.Author, 128));
                 cmd.Parameters.AddWithValue("@d", Cut(p.Description, 512));

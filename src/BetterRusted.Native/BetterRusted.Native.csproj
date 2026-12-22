@@ -8,6 +8,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="BetterRusted.Tests" />
+    <InternalsVisibleTo Include="BetterRusted.Testing" />
     <InternalsVisibleTo Include="BetterRusted.Bootstrap" />
     <InternalsVisibleTo Include="BetterRusted.Host" />
   </ItemGroup>

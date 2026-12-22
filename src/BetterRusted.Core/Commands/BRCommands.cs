@@ -255,15 +255,19 @@ namespace BetterRusted.Commands
                 return;
             }
             var args = parts.GetRange(1, parts.Count - 1).ToArray();
+            var started = Hooks.BRProfiler.Begin();
+            var failed = false;
             try
             {
                 cmd.Handler(new BRCommandContext(cmd.Name, args, player, source, reply));
             }
             catch (Exception ex)
             {
+                failed = true;
                 BRLog.Error(cmd.Owner.Name, "Command '" + cmd.Name + "' threw", ex);
                 reply("Command failed; see server log.");
             }
+            Hooks.BRProfiler.For(cmd.Owner, "commands").Record(started, failed);
         }
 
         private static Dictionary<string, BRCommandInfo> Filter(Dictionary<string, BRCommandInfo> map, IBRPluginOwner owner, ref int removed)

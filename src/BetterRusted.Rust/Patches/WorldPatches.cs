@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using BetterRusted.Game;
 using BetterRusted.Hooks;
+using BetterRusted.Rust.Hooks;
 using Facepunch;
 using HarmonyLib;
 using UnityEngine;
@@ -141,11 +142,12 @@ namespace BetterRusted.Rust.Patches
             public BRGatherKind Kind;
             public BasePlayer? Player;
             public BaseEntity? Source;
+            public ResourceDispenser? Dispenser;
             public Frame? Outer;
         }
 
-        public static void Begin(BRGatherKind kind, BasePlayer? player, BaseEntity? source) =>
-            _current = new Frame { Kind = kind, Player = player, Source = source, Outer = _current };
+        public static void Begin(BRGatherKind kind, BasePlayer? player, BaseEntity? source, ResourceDispenser? dispenser = null) =>
+            _current = new Frame { Kind = kind, Player = player, Source = source, Dispenser = dispenser, Outer = _current };
 
         public static void End() => _current = _current?.Outer;
 
@@ -161,7 +163,7 @@ namespace BetterRusted.Rust.Patches
     internal static class GatherDispenserPatch
     {
         private static void Prefix(ResourceDispenser __instance, BasePlayer entity) =>
-            GatherContext.Begin(BRGatherKind.Dispenser, entity, __instance.GetComponent<BaseEntity>());
+            GatherContext.Begin(BRGatherKind.Dispenser, entity, __instance.GetComponent<BaseEntity>(), __instance);
 
         private static Exception? Finalizer(Exception? __exception)
         {
@@ -175,7 +177,7 @@ namespace BetterRusted.Rust.Patches
     internal static class GatherBonusPatch
     {
         private static void Prefix(ResourceDispenser __instance, BasePlayer player) =>
-            GatherContext.Begin(BRGatherKind.Bonus, player, __instance.GetComponent<BaseEntity>());
+            GatherContext.Begin(BRGatherKind.Bonus, player, __instance.GetComponent<BaseEntity>(), __instance);
 
         private static Exception? Finalizer(Exception? __exception)
         {
@@ -243,6 +245,21 @@ namespace BetterRusted.Rust.Patches
             }
             iAmount = amount;
             return true;
+        }
+
+        /// <summary>OnDispenserGather / OnDispenserBonus (dispenser, player, item): plugins may change item.amount before it is given.</summary>
+        private static void Postfix(Item? __result)
+        {
+            var frame = GatherContext.Active;
+            if (__result == null || frame?.Dispenser == null)
+            {
+                return;
+            }
+            var slot = frame.Kind == BRGatherKind.Dispenser ? DerivedHooks.DispenserGather : frame.Kind == BRGatherKind.Bonus ? DerivedHooks.DispenserBonus : null;
+            if (slot != null && slot.HasSubscribers)
+            {
+                DerivedHooks.Raise(slot, frame.Dispenser, frame.Player, __result);
+            }
         }
     }
 

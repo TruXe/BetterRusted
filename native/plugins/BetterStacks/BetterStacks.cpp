@@ -30,12 +30,15 @@ public:
         };
         const json cfg = brutil::LoadConfig(host, defaults);
         multiplier_ = brutil::Get<double>(cfg, "Multiplier", 2.0);
-        for (auto& [k, v] : cfg.value("Categories", json::object()).items()) {
+        // Keep the objects alive: items() on a temporary would dangle inside the loop.
+        const json categories = cfg.value("Categories", json::object());
+        const json items = cfg.value("Items", json::object());
+        for (auto& [k, v] : categories.items()) {
             if (v.is_number() && v.get<double>() > 0) {
                 categories_[k] = v.get<double>();
             }
         }
-        for (auto& [k, v] : cfg.value("Items", json::object()).items()) {
+        for (auto& [k, v] : items.items()) {
             if (v.is_number_integer() && v.get<int>() > 0) {
                 items_[k] = v.get<int>();
             }

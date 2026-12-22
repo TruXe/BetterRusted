@@ -51,6 +51,7 @@ namespace BetterRusted.Plugins
             Safe(() => BRServices.Timers.RemoveAll(this));
             Safe(() => BRServices.Permissions.UnregisterAll(this));
             Safe(() => BRServices.WebRoutes?.RemoveAll(this));
+            Safe(() => Hooks.BRProfiler.Forget(this));
             for (var i = _tracked.Count - 1; i >= 0; i--)
             {
                 var d = _tracked[i];

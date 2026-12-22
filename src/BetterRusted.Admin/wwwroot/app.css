@@ -143,3 +143,23 @@ dialog::backdrop { background: rgba(0, 0, 0, .55); }
 }
 
 .chat-prefix { font-weight: 600; padding: 0 6px; border: 1px solid var(--border, #333); border-radius: 4px; }
+
+/* Generated plugin settings forms */
+.cfg-form { margin: 12px 0; }
+.cfg-fields { display: grid; gap: 10px; }
+.cfg-group { border: 1px solid var(--border, #333); border-radius: 6px; padding: 8px 12px 12px; }
+.cfg-group legend { font-weight: 600; padding: 0 4px; }
+.cfg-field { display: grid; grid-template-columns: minmax(160px, 260px) 1fr; gap: 8px; align-items: start; }
+.cfg-field > span { padding-top: 6px; overflow-wrap: anywhere; }
+.cfg-check { display: flex; gap: 8px; align-items: center; }
+.cfg-list { display: grid; gap: 6px; }
+.cfg-list-row { display: flex; gap: 6px; align-items: center; }
+.cfg-list-row .cfg-field { grid-template-columns: 1fr; }
+.cfg-list-row .cfg-field > span:empty { display: none; }
+.cfg-json { min-height: 120px; }
+.small { font-size: 0.85em; }
+
+/* Live map and inventory */
+.map-wrap { overflow: auto; max-height: 80vh; border: 1px solid var(--border, #333); border-radius: 6px; }
+.live-map { display: block; max-width: 100%; height: auto; }
+input.narrow { width: 90px; }

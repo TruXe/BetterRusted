@@ -61,6 +61,7 @@ namespace BetterRusted.Admin.Api
             var task = MainThread.Run(work);
             if (await Task.WhenAny(task, Task.Delay(TimeSpan.FromSeconds(10))).ConfigureAwait(false) != task)
             {
+                task.Observe();
                 throw new ApiException(503, "game_busy", "The game thread did not respond within 10 seconds");
             }
             return await task.ConfigureAwait(false);

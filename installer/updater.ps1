@@ -10,6 +10,11 @@
       4. starts the server again with its start script.
     Also starts MySQL first when -MySqlStart is given and nothing listens on -MySqlPort.
 
+    -Wipe map|full is used by the admin panel's wipe scheduler: the server announces the wipe, saves, starts this script and
+    quits. The script waits for the server to exit, moves the map/save files (map) or also the blueprints (full) into
+    <BackupDir>\wipe-<time> (nothing is deleted), sets +server.seed in the start script (-Seed keep|random|<number>) and
+    starts the server again.
+
     Run it every 15 minutes: .\updater.ps1 -Install ... registers a Windows scheduled task that does that.
     Only one updater runs at a time (lock file). Everything is logged to <ServerDir>\betterrusted\logs\updater.log.
 
@@ -33,7 +38,10 @@ param(
     [switch]$CheckOnly,
     [switch]$Force,
     [switch]$Install,
-    [switch]$Uninstall
+    [switch]$Uninstall,
+    [ValidateSet('', 'map', 'full')][string]$Wipe = '',
+    [string]$Seed = 'keep',
+    [string]$BackupDir = ''
 )
 
 Set-StrictMode -Version 3
@@ -79,10 +87,13 @@ if ($Install -or $Uninstall) {
 # ------------------------------------------------------------------ single instance
 
 $LockFile = Join-Path $ServerDir 'updater.lock'
-if (Test-Path -LiteralPath $LockFile) {
+# A wipe waits up to 10 minutes for a running update check; a regular run just skips.
+for ($i = 0; $i -lt 120 -and (Test-Path -LiteralPath $LockFile); $i++) {
     $owner = 0
     [int]::TryParse((Get-Content -LiteralPath $LockFile -Raw).Trim(), [ref]$owner) | Out-Null
-    if ($owner -gt 0 -and (Get-Process -Id $owner -ErrorAction SilentlyContinue)) { exit 0 }
+    if (-not ($owner -gt 0 -and (Get-Process -Id $owner -ErrorAction SilentlyContinue))) { break }
+    if (-not $Wipe) { exit 0 }
+    Start-Sleep 5
 }
 Set-Content -LiteralPath $LockFile -Value $PID -Encoding ASCII
 
@@ -156,8 +167,64 @@ function Start-MySqlIfNeeded {
 function Start-RustServer {
     $log = Join-Path $ServerDir 'server.log'
     if (Test-Path -LiteralPath $log) { Copy-Item -LiteralPath $log -Destination (Join-Path $ServerDir 'server.prev.log') -Force; Remove-Item -LiteralPath $log -Force }
-    Start-Process -FilePath 'cmd.exe' -ArgumentList '/c', "`"$StartScript`"", '-logfile', "`"$log`"" -WorkingDirectory $ServerDir | Out-Null
+    # cmd /c strips the first and last quote of the line when it holds more than two, so the whole line is quoted once more.
+    Start-Process -FilePath 'cmd.exe' -ArgumentList "/c `"`"$StartScript`" -logfile `"$log`"`"" -WorkingDirectory $ServerDir | Out-Null
     Write-Log 'Server started'
+}
+
+# ------------------------------------------------------------------ wipe
+
+function Invoke-Wipe {
+    Write-Log "Wipe requested: $Wipe, seed $Seed"
+    $server = Get-ServerProcess
+    if ($server -and -not $server.WaitForExit(300000)) {
+        Write-Log 'Server did not quit within 5 minutes; killing it'
+        Stop-Process -Id $server.Id -Force
+        Start-Sleep 5
+    }
+    $text = Get-Content -LiteralPath $StartScript -Raw
+    $m = [regex]::Match($text, '\+server\.identity\s+"([^"]+)"')
+    if (-not $m.Success) { $m = [regex]::Match($text, '\+server\.identity\s+([^\s"^]+)') }
+    if (-not $m.Success) { throw 'server.identity not found in the start script' }
+    $saveDir = Join-Path $ServerDir ('server\' + $m.Groups[1].Value)
+    $root = if ($BackupDir) { $BackupDir } else { Join-Path (Split-Path -Parent $ServerDir) 'backups' }
+    $dest = Join-Path $root ('wipe-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+    New-Item -ItemType Directory -Force -Path $dest | Out-Null
+    $patterns = @('*.map', '*.sav', '*.sav.*')
+    if ($Wipe -eq 'full') { $patterns += @('player.blueprints.*.db', 'player.blueprints.*.db-*') }
+    $moved = 0
+    foreach ($p in $patterns) {
+        Get-ChildItem -LiteralPath $saveDir -Filter $p -File -ErrorAction SilentlyContinue | ForEach-Object {
+            Move-Item -LiteralPath $_.FullName -Destination $dest
+            $moved++
+        }
+    }
+    Copy-Item -LiteralPath $StartScript -Destination $dest
+    Write-Log "Moved $moved file(s) from $saveDir to $dest"
+    if ($Seed -ne 'keep') {
+        $newSeed = if ($Seed -eq 'random') { Get-Random -Minimum 1 -Maximum 2147483647 } else { [int64]::Parse($Seed) }
+        if ($text -notmatch '\+server\.seed\s+\d+') { throw 'server.seed not found in the start script' }
+        $text = [regex]::Replace($text, '\+server\.seed\s+\d+', "+server.seed $newSeed")
+        Set-Content -LiteralPath $StartScript -Value $text -NoNewline -Encoding ASCII
+        Write-Log "Seed set to $newSeed"
+    }
+}
+
+if ($Wipe) {
+    try {
+        Invoke-Wipe
+        Start-MySqlIfNeeded
+        Start-RustServer
+        exit 0
+    }
+    catch {
+        Write-Log ('ERROR during wipe: ' + $_.Exception.Message)
+        if (-not (Get-ServerProcess)) { Start-RustServer }
+        exit 1
+    }
+    finally {
+        Remove-Item -LiteralPath $LockFile -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # ------------------------------------------------------------------ main
@@ -214,6 +281,12 @@ try {
     }
     else {
         Write-Log "Installed build $(Get-InstalledBuild)"
+        $hookLog = Join-Path $ServerDir 'betterrusted\logs\hookcheck.log'
+        if (Test-Path -LiteralPath $hookLog) {
+            $hookSummary = Get-Content -LiteralPath $hookLog | Where-Object { $_ -like 'Hook verification:*' } | Select-Object -Last 1
+            if ($hookSummary) { Write-Log $hookSummary }
+            Get-Content -LiteralPath $hookLog | Where-Object { $_ -like 'FAIL*' } | Select-Object -First 20 | ForEach-Object { Write-Log "  $_" }
+        }
     }
     Start-MySqlIfNeeded
     Start-RustServer

@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
 using BetterRusted.Game;
+using BetterRusted.Rust.Hooks;
 using HarmonyLib;
 using UnityEngine;
 
@@ -17,6 +18,11 @@ namespace BetterRusted.Rust.Patches
         private static bool Prefix(ConVar.Chat.ChatChannel targetChannel, ConsoleSystem.Arg arg)
         {
             var allow = true;
+            if (DerivedHooks.PlayerChat.HasSubscribers && arg.Player() is BasePlayer speaker && arg.Args != null && arg.Args.Length > 0 &&
+                DerivedHooks.Raise(DerivedHooks.PlayerChat, speaker, arg.Args[0].ToString() ?? string.Empty, targetChannel) != null)
+            {
+                return false;
+            }
             RustIntegration.Safe("PlayerChat", () =>
             {
                 var bp = arg.Player();
@@ -143,6 +149,11 @@ namespace BetterRusted.Rust.Patches
     {
         private static bool Prefix(ConsoleSystem.Arg arg, ref bool __result)
         {
+            if (DerivedHooks.ServerCommand.HasSubscribers && arg.cmd != null && DerivedHooks.Raise(DerivedHooks.ServerCommand, arg) != null)
+            {
+                __result = true;
+                return false;
+            }
             var handled = false;
             RustIntegration.Safe("ConsoleCommand", () =>
             {

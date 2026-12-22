@@ -42,6 +42,9 @@ namespace BetterRusted.Native
 
         public int Generation { get; set; }
 
+        /// <summary>Host functions already reported as refused by the capability check.</summary>
+        public HashSet<string> DeniedLogged { get; } = new HashSet<string>(StringComparer.Ordinal);
+
         public bool IsLoaded => Handle != 0;
     }
 }

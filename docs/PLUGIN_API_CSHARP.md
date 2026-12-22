@@ -94,7 +94,24 @@ private BRHookResult FilterChat(BRPlayer player, string text, BRChatChannel chan
     text.Contains("discord.gg") ? BRHookResult.Cancel : BRHookResult.Continue;
 ```
 
-The server hooks (`OnBetterServerInit` through `OnBetterPlayerDeath`) come from Harmony patches whose game targets are UNVERIFIED (see ARCHITECTURE.md section 9). If a target is missing in a game build, that one hook never fires and the server log names the patch.
+The server hooks (`OnBetterServerInit` through `OnBetterPlayerDeath`) come from hand-written Harmony patches. Their targets are checked against the game build by `HookVerify` on every install; if one is missing, that hook never fires and the server log names the patch.
+
+### Game hooks (manifest)
+
+Besides the typed `OnBetter*` hooks, a plugin can use any of the 400+ game hooks in [HOOKS.md](HOOKS.md) (Oxide names, raw game
+objects as arguments) by naming a method after the hook, or with `[BetterHook("OnEntityTakeDamage")]`:
+
+```csharp
+// Prevents decay damage to building blocks. Return null to continue, any value to cancel.
+private object? OnEntityTakeDamage(BaseCombatEntity entity, HitInfo info) =>
+    entity is BuildingBlock && info.damageTypes.Get(Rust.DamageType.Decay) > 0f ? true : null;
+```
+
+Rules (the same as Oxide's): the method may declare fewer parameters than the hook passes; several overloads with the same name
+are chosen per call by argument type; a call whose arguments do not fit any overload is skipped. For cancellable hooks a non-null
+result skips the game method, and for methods with a result a value of the right type becomes that result. All subscribers are
+called; when two return different non-null values the first one wins and the log names both plugins. A game method is only
+patched once some plugin subscribes to one of its hooks.
 
 ## Commands
 

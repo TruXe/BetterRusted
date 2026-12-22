@@ -10,7 +10,9 @@ namespace BetterRusted.Plugins
         /// <summary>C# source or assembly.</summary>
         CSharp,
         /// <summary>Native shared library through the C ABI.</summary>
-        Native
+        Native,
+        /// <summary>Oxide/uMod C# plugin run by the compatibility layer.</summary>
+        Oxide
     }
 
     /// <summary>Lifecycle state.</summary>
@@ -73,6 +75,9 @@ namespace BetterRusted.Plugins
 
         /// <summary>Names of plugins this one depends on.</summary>
         public List<string> Dependencies { get; set; } = new List<string>();
+
+        /// <summary>Capabilities declared in the plugin manifest; null when the plugin has no manifest (unrestricted).</summary>
+        public List<string>? Capabilities { get; set; }
     }
 
     /// <summary>A plugin runtime (C# or native). Every method runs on the main thread.</summary>
@@ -139,7 +144,8 @@ namespace BetterRusted.Plugins
         private IBRPluginRuntime RuntimeFor(string name)
         {
             var info = Find(name) ?? throw new ArgumentException("Unknown plugin '" + name + "'");
-            return _runtimes.First(r => r.Kind == info.Kind);
+            // Several runtimes may share a kind name space (C# and Oxide plugins are both C#): pick the one that owns the plugin.
+            return _runtimes.FirstOrDefault(r => r.Plugins.Any(p => ReferenceEquals(p, info))) ?? _runtimes.First(r => r.Kind == info.Kind);
         }
     }
 }

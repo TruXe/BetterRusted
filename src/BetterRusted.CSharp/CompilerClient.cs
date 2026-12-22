@@ -1,4 +1,5 @@
 using System;
+using BetterRusted.Threading;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -32,6 +33,18 @@ namespace BetterRusted.CSharp
 
         /// <summary>Raw images of already-loaded plugin assemblies this one references.</summary>
         public List<byte[]> ImageReferences { get; } = new List<byte[]>();
+
+        /// <summary>C# language version (default 9).</summary>
+        public string LanguageVersion { get; set; } = "9";
+
+        /// <summary>Preprocessor symbols, e.g. RUST and OXIDE for Oxide plugins.</summary>
+        public List<string> Defines { get; } = new List<string>();
+
+        /// <summary>Nullable reference type analysis (Oxide plugins are written without it).</summary>
+        public bool Nullable { get; set; } = true;
+
+        /// <summary>Additional generated source files compiled with the plugin.</summary>
+        public List<string> ExtraSources { get; } = new List<string>();
     }
 
     /// <summary>Compiler output for one plugin.</summary>
@@ -108,6 +121,9 @@ namespace BetterRusted.CSharp
             };
             using var process = Process.Start(psi) ?? throw new InvalidOperationException("Could not start compiler");
             var stderrTask = process.StandardError.ReadToEndAsync();
+            // Read responses while writing requests: a response (a whole assembly) can fill the stdout pipe, and a compiler
+            // blocked on stdout stops reading stdin, which would deadlock a batch of several plugins.
+            var readAll = ReadResponsesAsync(process.StandardOutput, requests.Count);
             var writer = new StreamWriter(process.StandardInput.BaseStream, new UTF8Encoding(false)) { AutoFlush = false };
             foreach (var r in requests)
             {
@@ -116,10 +132,10 @@ namespace BetterRusted.CSharp
             await writer.FlushAsync().ConfigureAwait(false);
             writer.Close();
 
-            var readAll = ReadResponsesAsync(process.StandardOutput, requests.Count);
             var finished = await Task.WhenAny(readAll, Task.Delay(Timeout)).ConfigureAwait(false);
             if (finished != readAll)
             {
+                readAll.Observe();
                 TryKill(process);
                 foreach (var r in requests)
                 {
@@ -171,7 +187,10 @@ namespace BetterRusted.CSharp
                 ["references"] = refs,
                 ["imageReferences"] = images,
                 ["batchReferences"] = batch,
-                ["languageVersion"] = "9"
+                ["languageVersion"] = r.LanguageVersion,
+                ["defines"] = r.Defines.ConvertAll(d => (object?)d),
+                ["nullable"] = r.Nullable,
+                ["extraSources"] = r.ExtraSources.ConvertAll(x => (object?)x)
             };
         }
 

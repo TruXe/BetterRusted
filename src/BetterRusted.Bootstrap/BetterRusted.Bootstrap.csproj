@@ -10,6 +10,7 @@
   <!-- The HarmonyMods entry point needs the game's assemblies; without them only the game-independent host is built. -->
   <ItemGroup Condition="'$(RustAvailable)' == 'true'">
     <ProjectReference Include="..\BetterRusted.Rust\BetterRusted.Rust.csproj" />
+    <ProjectReference Include="..\BetterRusted.OxideCompat\BetterRusted.OxideCompat.csproj" />
     <Reference Include="0Harmony" HintPath="$(RustManagedDir)\0Harmony.dll" Private="false" />
     <Reference Include="Rust.Harmony" HintPath="$(RustManagedDir)\Rust.Harmony.dll" Private="false" />
     <Reference Include="UnityEngine.CoreModule" HintPath="$(RustManagedDir)\UnityEngine.CoreModule.dll" Private="false" />

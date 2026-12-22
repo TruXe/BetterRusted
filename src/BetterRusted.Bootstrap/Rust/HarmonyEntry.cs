@@ -49,8 +49,24 @@ namespace BetterRusted.Bootstrap
         [MethodImpl(MethodImplOptions.NoInlining)]
         private static void Startup(string root)
         {
+            RustIntegration.PrepareHooks(HarmonyId, root);
             BRHost.Start(root, new RustGameServer(), new UnityConsoleSink());
+            StartOxide(root);
             RustIntegration.Install(HarmonyId, BRHost.Tick, BRHost.Shutdown);
+        }
+
+        // Oxide compatibility is optional: a failure there must not stop BetterRusted.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void StartOxide(string root)
+        {
+            try
+            {
+                BetterRusted.Compat.Oxide.OxideRuntime.StartFor(root);
+            }
+            catch (Exception ex)
+            {
+                BetterRusted.Logging.BRLog.Error("Oxide", "Oxide compatibility could not start; Oxide plugins are not loaded", ex);
+            }
         }
 
         [MethodImpl(MethodImplOptions.NoInlining)]

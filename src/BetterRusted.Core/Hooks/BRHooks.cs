@@ -112,6 +112,13 @@ namespace BetterRusted.Hooks
             {
                 list.AddRange(slot.Subscriptions);
             }
+            foreach (var slot in GameHooks.All)
+            {
+                if (slot.HasSubscribers)
+                {
+                    list.AddRange(slot.Subscriptions);
+                }
+            }
             return list;
         }
 
@@ -123,6 +130,7 @@ namespace BetterRusted.Hooks
             {
                 n += slot.RemoveAll(owner);
             }
+            n += GameHooks.RemoveAll(owner);
             return n;
         }
 

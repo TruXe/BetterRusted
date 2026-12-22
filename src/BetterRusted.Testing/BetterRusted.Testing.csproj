@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Test support for plugin authors: a fake game (IGameServer + IGameWorld that records every call) and a harness that runs
+    C# BetterPlugins and native plugin libraries without a Rust server. Use it from any test framework.
+  -->
+  <PropertyGroup>
+    <RootNamespace>BetterRusted.Testing</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\BetterRusted.Core\BetterRusted.Core.csproj" />
+    <ProjectReference Include="..\BetterRusted.CSharp\BetterRusted.CSharp.csproj" />
+    <ProjectReference Include="..\BetterRusted.Native\BetterRusted.Native.csproj" />
+  </ItemGroup>
+</Project>

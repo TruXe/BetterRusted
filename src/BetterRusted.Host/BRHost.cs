@@ -91,6 +91,10 @@ namespace BetterRusted.Bootstrap
                 BRServices.World = game as IGameWorld;
             }
             BRLog.Info(Tag, "BetterRusted " + typeof(BRHost).Assembly.GetName().Version + " starting in " + paths.Root);
+            Hooks.BRProfiler.Initialize();
+            BRServices.Timers.Every(Plugins.BRFrameworkOwner.Instance, 60, () => Hooks.BRProfiler.LogSlow());
+            BRServices.Timers.Every(Plugins.BRFrameworkOwner.Instance, 10, Hooks.BRWatchdog.Check);
+            BRLog.Info(Tag, "Profiler: timing on, allocation tracking " + (Hooks.BRProfiler.TrackAllocations ? "on" : "not supported by this runtime"));
 
             Guard("Data layer", () =>
             {

@@ -192,3 +192,47 @@ Build Linux plugins against a glibc no newer than the server's, and Windows plug
 ## Loading and reload
 
 The host copies each library to `betterrusted/native/.shadow/` and loads the copy, so the original file can be replaced while the server runs. A changed file is reloaded: `br_plugin_shutdown`, unregister, close, load the new copy, `br_plugin_init`. The admin panel also loads, unloads and reloads native plugins.
+
+## Manifest and capabilities
+
+A plugin may ship `<Name>.manifest.json` next to its library:
+
+```json
+{ "capabilities": ["chat", "items", "ui"] }
+```
+
+With a manifest, host functions that change the game are only available for the declared capabilities; any other such call
+returns `BR_ERR_UNAVAILABLE` and the log names the missing capability (once per function). Functions that only read state
+(`player_state`, `monuments`, `items`, `entities_in_radius`, `kv_get`, `config_load`, ...) and `log` need no capability.
+Without a manifest a plugin is unrestricted, as before.
+
+| Capability | Host functions |
+|---|---|
+| `chat` | `send_chat` |
+| `console` | `run_console` |
+| `commands` | `register_command` |
+| `permissions` | `register_permission` |
+| `storage` | `kv_set`, `kv_delete` |
+| `items` | `give_item`, `container_set_amount`, `container_add`, `item_set_stack` |
+| `ui` | `cui_add`, `cui_destroy` |
+| `entities` | `spawn_entity`, `kill_entity` |
+| `vending` | `vending_setup`, `vending_add_orders` |
+| `map` | `map_marker_add`, `map_marker_update` |
+| `teams` | `team_share_configure`, `team_share_set_player` |
+
+Capabilities restrict what a plugin can do *through the host*. Native code can still call the operating system directly
+(files, sockets), so the manifest is a contract for well-behaved plugins and a review aid, not a sandbox.
+
+## Crashes and the watchdog
+
+A crash inside native code (access violation, stack overflow, `abort`) ends the server process; it cannot be caught in-process.
+BetterRusted limits the damage instead:
+
+- **Crash-loop protection.** Before every call into a plugin (`br_plugin_init`, `br_plugin_shutdown`, hooks, commands, timers) the
+  host writes the plugin and hook into a memory-mapped file (`betterrusted/native/.state/native-crash-guard.bin`; two memory
+  writes per call). The operating system keeps that page even when the process dies. On the next start the plugin that was
+  running is not loaded; the panel shows it with the reason. Loading it from the panel (or replacing its file) re-enables it.
+  The disabled list is `betterrusted/native/.state/native-disabled.txt`.
+- **Watchdog.** Like every plugin, a native plugin is unloaded when it throws too often or blocks the main thread repeatedly
+  (see the Profiler page in the admin panel). C++ exceptions never cross the ABI: the SDK catches them inside each export and
+  reports them as failures.
