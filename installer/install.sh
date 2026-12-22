@@ -7,7 +7,8 @@ set -euo pipefail
 
 readonly RUST_APP_ID=258550
 readonly STEAMCMD_URL="https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 SERVER_DIR="$PWD/rustserver"
 STEAMCMD_DIR="${HOME:-$PWD}/steamcmd"
@@ -18,6 +19,9 @@ PACKAGE=""
 PACK_OUT=""
 SKIP_SERVER=0
 SKIP_BR=0
+SKIP_HOOK_CHECK=0
+STRICT_HOOKS=0
+NATIVE_PLUGINS=0
 SELF_CONTAINED=0
 START_SCRIPT=1
 FORCE=0
@@ -41,6 +45,9 @@ BetterRusted:
   --self-contained-compiler  Bundle the .NET runtime with the plugin compiler (no .NET on server)
   --skip-betterrusted      Only install or update the server
   --no-start-script        Do not create start-server.sh
+  --native-plugins         Also build native/plugins with CMake (needs cmake and a C++17 compiler) and deploy the .so files
+  --skip-hook-check        Do not check hook targets against the game build
+  --strict-hooks           Abort (deploy nothing) when a hook target is missing in the game build
 
   --force                  Continue even if the server appears to be running
   -h, --help               Show this help
@@ -66,6 +73,9 @@ while [[ $# -gt 0 ]]; do
     --self-contained-compiler) SELF_CONTAINED=1; shift ;;
     --skip-betterrusted) SKIP_BR=1; shift ;;
     --no-start-script) START_SCRIPT=0; shift ;;
+    --native-plugins) NATIVE_PLUGINS=1; shift ;;
+    --skip-hook-check) SKIP_HOOK_CHECK=1; shift ;;
+    --strict-hooks) STRICT_HOOKS=1; shift ;;
     --force) FORCE=1; shift ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; die "Unknown option: $1" ;;
@@ -175,6 +185,37 @@ fi
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
+# Resolves every hook manifest entry and hand-written patch target against the game build (report: logs/hookcheck.log).
+# A failing manifest entry only disables that hook; with --strict-hooks the install stops and nothing is deployed.
+HOOK_REPORT=""
+test_hooks() {
+  local lib="$1" tool="$STAGE/hookverify" code=0
+  log "Checking hook targets against the game build"
+  dotnet build "$SOURCE_DIR/tools/BetterRusted.HookVerify" -c Release -nologo -v quiet "-p:RustManagedDir=$MANAGED_DIR" -o "$tool" \
+    || die "Hook checker build failed."
+  HOOK_REPORT="$(dotnet "$tool/BetterRusted.HookVerify.dll" verify "$MANAGED_DIR" "$SOURCE_DIR"/src/BetterRusted.Rust/Hooks/manifest/*.json \
+    --patches "$lib/BetterRusted.Rust.dll")" || code=$?
+  local summary
+  summary="$(printf '%s\n' "$HOOK_REPORT" | grep '^Hook verification:' | tail -n 1)"
+  if [[ "$code" == "0" ]]; then
+    log "$summary"
+    return
+  fi
+  printf '%s\n' "$HOOK_REPORT" | grep '^FAIL' | head -n 20 | while IFS= read -r line; do warn "$line"; done
+  [[ "$STRICT_HOOKS" == "1" ]] && die "$summary. --strict-hooks is set: nothing was deployed."
+  warn "$summary. The failing hooks stay inactive on this game build; everything else works."
+}
+
+# Builds native/plugins with CMake into the stage (only with --native-plugins).
+build_native_plugins() {
+  command -v cmake >/dev/null || die "--native-plugins needs cmake."
+  log "Building native plugins"
+  cmake -S "$SOURCE_DIR/native/plugins" -B "$STAGE/native-build" -DCMAKE_BUILD_TYPE=Release >/dev/null || die "CMake configure failed."
+  cmake --build "$STAGE/native-build" --config Release -j "$(nproc 2>/dev/null || echo 2)" || die "Native plugin build failed."
+  mkdir -p "$STAGE/betterrusted/native"
+  cp -f "$STAGE/native-build/out/"*.so "$STAGE/betterrusted/native/" || die "No native plugins were built."
+}
+
 build_package() {
   command -v dotnet >/dev/null || die "The .NET 8 SDK is required to build BetterRusted (or pass --package)."
   [[ -f "$SOURCE_DIR/BetterRusted.sln" ]] || die "$SOURCE_DIR is not a BetterRusted source tree."
@@ -185,6 +226,8 @@ build_package() {
   dotnet publish "$SOURCE_DIR/src/BetterRusted.Bootstrap" -c Release -nologo -v quiet \
     "-p:RustManagedDir=$MANAGED_DIR" -o "$lib" || die "BetterRusted build failed."
   [[ -f "$lib/BetterRusted.Rust.dll" ]] || die "BetterRusted.Rust was not built; the game assemblies in $MANAGED_DIR were not found or did not compile."
+
+  [[ "$SKIP_HOOK_CHECK" == "1" ]] || test_hooks "$lib"
 
   local compiler_args=(-c Release -nologo -v quiet -r linux-x64 -o "$lib/compiler/linux-x64")
   if [[ "$SELF_CONTAINED" == "1" ]]; then
@@ -223,6 +266,9 @@ if [[ -n "$PACKAGE" ]]; then
   unpack_package
 else
   build_package
+  if [[ "$NATIVE_PLUGINS" == "1" ]]; then
+    build_native_plugins
+  fi
 fi
 
 [[ -f "$STAGE/HarmonyMods/BetterRusted.Bootstrap.dll" ]] || die "Package has no HarmonyMods/BetterRusted.Bootstrap.dll."
@@ -251,6 +297,30 @@ deploy() {
 
   cp -f "$STAGE/HarmonyMods/BetterRusted.Bootstrap.dll" "$SERVER_DIR/HarmonyMods/"
   [[ -f "$STAGE/HarmonyMods/BetterRusted.Bootstrap.pdb" ]] && cp -f "$STAGE/HarmonyMods/BetterRusted.Bootstrap.pdb" "$SERVER_DIR/HarmonyMods/"
+
+  # Native plugins: replaced files are kept in betterrusted/backups/native-<time>; the server hot-reloads changed libraries.
+  if compgen -G "$STAGE/betterrusted/native/*.so" >/dev/null; then
+    local backup f
+    backup="$br/backups/native-$(date +%Y%m%d-%H%M%S)"
+    for f in "$STAGE/betterrusted/native/"*.so; do
+      if [[ -f "$br/native/$(basename "$f")" ]]; then
+        mkdir -p "$backup"
+        cp -f "$br/native/$(basename "$f")" "$backup/"
+      fi
+      cp -f "$f" "$br/native/"
+    done
+    log "Native plugins deployed to $br/native"
+  fi
+
+  # The wipe scheduler and the update timer use the deployed copy of updater.sh.
+  mkdir -p "$br/tools"
+  if [[ -f "$SOURCE_DIR/installer/updater.sh" ]]; then
+    cp -f "$SOURCE_DIR/installer/updater.sh" "$br/tools/updater.sh"
+    chmod 755 "$br/tools/updater.sh"
+  fi
+  if [[ -n "$HOOK_REPORT" ]]; then
+    printf '%s\n' "$HOOK_REPORT" > "$br/logs/hookcheck.log"
+  fi
   log "BetterRusted deployed to $SERVER_DIR"
 }
 

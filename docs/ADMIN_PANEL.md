@@ -15,10 +15,13 @@ The account is never recreated once any admin exists. To recover from a lost own
 | Page | Minimum role | Contents |
 |---|---|---|
 | Dashboard | viewer | players online and max, FPS, entities, memory, uptime, main-thread queue, write queue, history chart, recent errors |
-| Players | viewer | online and all players, search by name, SteamID or IP; profile with sessions, names, IPs, groups, permissions, bans, mutes |
+| Players | viewer | online and all players, search by name, SteamID or IP; profile with sessions, names, IPs, groups, permissions, bans, mutes, vanilla Rust admin level (owner: make owner / moderator / remove); inventory (moderator: view; admin: change amounts, remove, give items) |
 | Bans, Mutes | viewer | filter by active, expired, revoked; edit reason and expiry, expire now; ban export and import as JSON (admin) |
-| Groups | viewer | groups with parent, title and rank; permissions and members; create, edit, delete (admin) |
-| Plugins | viewer | C# and native plugins, state, version, load errors, hook statistics, commands; load, unload, reload and JSON config editor (admin) |
+| Groups | viewer | groups with parent, title, rank, chat prefix and prefix color (used by BetterChat); permissions and members; create, edit, delete (admin) |
+| Plugins | viewer | C#, Oxide and native plugins, state, version, load errors, hook statistics, commands; load, unload, reload and settings editor (admin): a form generated from the config (or from `<Plugin>.schema.json`) with the raw JSON as fallback; plugin registry (admin: browse, owner: set URL, install, update) |
+| Profiler | viewer | main-thread cost per plugin and per hook, timer and command: last-minute and total time, calls, slowest call, allocations (when the runtime reports them), failures; slow sources flagged; watchdog settings and the plugins it unloaded; reset (admin) |
+| Live map | viewer | rendered world map with online players (position, facing), plugin zone markers (e.g. BetterPVEZ) and monuments, refreshed every 3 seconds |
+| Wipes | admin (edit: owner) | scheduled map and full wipes with seed (random, next from a seed list, keep, or a number), countdown, state; cancel; seed list |
 | Console | viewer | live server console; command input (admin) |
 | Chat | viewer | live chat and history |
 | Audit | admin | every state change with user, IP, target and payload; filter by user, action, text, time |
@@ -90,6 +93,7 @@ All responses are JSON. Errors are `{"error": "<code>", "message": "..."}` with 
 | POST | `/api/players/{id}/give` | admin | `player.give` |
 | POST | `/api/players/{id}/groups` | admin | `player.group` |
 | POST | `/api/players/{id}/permissions` | admin | `player.permission` |
+| POST | `/api/players/{id}/authlevel` | owner | `player.authlevel` |
 | GET | `/api/bans`, `/api/mutes` | viewer | |
 | PUT | `/api/bans/{id}`, `/api/mutes/{id}` | moderator | `ban.update`, `mute.update` |
 | POST | `/api/bans/{id}/expire`, `/api/mutes/{id}/expire` | moderator | `ban.expire`, `mute.expire` |
@@ -112,6 +116,17 @@ All responses are JSON. Errors are `{"error": "<code>", "message": "..."}` with 
 | GET | `/api/stream/console` | viewer | |
 | GET | `/api/stream/chat` | viewer | |
 | GET | `/api/audit` | admin | |
+| GET | `/api/profiler` | viewer | |
+| POST | `/api/profiler/reset` | admin | `profiler.reset` |
+| PUT | `/api/profiler/thresholds` | admin | `profiler.thresholds` |
+| GET | `/api/map`, `/api/map/state` | viewer | |
+| GET | `/api/players/{id}/inventory` | moderator | |
+| POST | `/api/players/{id}/inventory/give`, `/inventory/set` | admin | `player.inventory.give`, `player.inventory.set` |
+| GET | `/api/registry` | admin | |
+| PUT | `/api/registry` | owner | `registry.url` |
+| POST | `/api/registry/install` | owner | `registry.install` |
+| GET | `/api/wipes` | admin | |
+| POST | `/api/wipes`, PUT `/api/wipes/seeds`, DELETE `/api/wipes/{id}` | owner | `wipe.schedule`, `wipe.seeds`, `wipe.cancel` |
 | GET | `/api/settings` | admin | |
 | PUT | `/api/settings` | owner | `settings.update` |
 
@@ -128,3 +143,45 @@ Plugins register routes through `WebRoutes` (PLUGIN_API_CSHARP.md). They are mou
 ## Settings and restarts
 
 `PUT /api/settings` writes `config/betterrusted.json`. `logLevel`, `frameBudgetMs`, `metricsIntervalSeconds` and `historyRetentionDays` apply at once. `admin.*` and `mysql.*` apply after a server restart; until then `GET /api/settings` returns `restartRequired: true` and the changed keys in `restartKeys`, and the page marks them. Password fields are write-only: the API returns only whether one is set, and an empty value leaves the stored password unchanged.
+
+## Plugin settings forms
+
+The settings editor shows a form built from the plugin's current config: checkboxes for booleans, number fields, color pickers
+for `#rrggbb` strings, lists for arrays of simple values, nested groups for objects, and a JSON box for anything else (for
+example arrays of objects). A plugin can describe its settings with `<Plugin>.schema.json` next to its config file or its
+plugin file (a JSON Schema subset: `type`, `title`, `description`, `enum`, `minimum`, `maximum`, `default`, `properties`,
+`items`, `format: "color"`); the form then shows titles, descriptions, drop-downs and limits. The JSON tab always edits the
+raw file.
+
+## Plugin registry
+
+An owner sets the URL of a registry index (HTTPS). The index lists plugins and their files:
+
+```json
+{
+  "plugins": [
+    {
+      "name": "Kits", "kind": "native", "version": "2.0.0", "author": "...", "description": "...",
+      "files": [
+        { "url": "https://example.com/Kits.dll", "sha256": "<64 hex>", "target": "Kits.dll" },
+        { "url": "https://example.com/Kits.manifest.json", "sha256": "<64 hex>", "target": "Kits.manifest.json" }
+      ]
+    }
+  ]
+}
+```
+
+`kind` is `native` (installed to `betterrusted/native`), `csharp` (`betterrusted/plugins`) or `oxide`
+(`betterrusted/oxide/plugins`). Targets must be the plugin name plus `.dll`, `.so`, `.cs`, `.manifest.json` or `.schema.json`.
+Install downloads every file (64 MiB limit each), checks each SHA-256 against the index, and only then writes anything: the
+files a plugin replaces are copied to `betterrusted/backups/plugins/<name>-<time>/` first, then the new files are moved into
+place and hot-loaded. A hash mismatch installs nothing. BetterRusted does not host a registry; point it at your own index.
+
+## Wipes
+
+A scheduled wipe gives players a countdown (10 minutes; BetterUpdate's banner when that plugin is loaded, chat otherwise). At
+the scheduled time the server starts `betterrusted/tools/updater.ps1 -Wipe map|full -Seed ...` on Windows or
+`betterrusted/tools/updater.sh --wipe ... --seed ...` on Linux (both deployed by the installer), saves and quits. The updater waits for the server to exit, moves the map and save files (map wipe) or also the blueprint
+database (full wipe) to `<server parent>/backups/wipe-<time>/`, writes the new seed into the start script, starts MySQL if it is
+not running and starts the server. Wipes that were due while the server was down are marked *missed* and not run late. updater.sh's
+wipe mode is tested on Linux in CI; a scheduled wipe on a Linux server has not been run end to end.

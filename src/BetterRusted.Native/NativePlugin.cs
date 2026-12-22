@@ -35,7 +35,15 @@ namespace BetterRusted.Native
         /// <summary>Command callbacks kept alive while registered.</summary>
         public List<Interop.CommandFn> CommandCallbacks { get; } = new List<Interop.CommandFn>();
 
+        /// <summary>Timer callbacks kept alive while the plugin is loaded, and the timers by id.</summary>
+        public List<Interop.TimerFn> TimerCallbacks { get; } = new List<Interop.TimerFn>();
+
+        public Dictionary<ulong, BetterRusted.Timers.BRTimer> Timers { get; } = new Dictionary<ulong, BetterRusted.Timers.BRTimer>();
+
         public int Generation { get; set; }
+
+        /// <summary>Host functions already reported as refused by the capability check.</summary>
+        public HashSet<string> DeniedLogged { get; } = new HashSet<string>(StringComparer.Ordinal);
 
         public bool IsLoaded => Handle != 0;
     }

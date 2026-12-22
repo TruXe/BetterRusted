@@ -1,4 +1,5 @@
 using System;
+using BetterRusted.Threading;
 using System.IO;
 using System.Net;
 using System.Net.Security;
@@ -122,6 +123,7 @@ namespace BetterRusted.Admin.Http
                         var auth = ssl.AuthenticateAsServerAsync(_certificate, false, SslProtocols.Tls12, false);
                         if (await Task.WhenAny(auth, Task.Delay(RequestTimeout, handshake.Token)).ConfigureAwait(false) != auth)
                         {
+                            auth.Observe();
                             return;
                         }
                         await auth.ConfigureAwait(false);
@@ -214,6 +216,9 @@ namespace BetterRusted.Admin.Http
             {
                 if (await Task.WhenAny(task, tcs.Task).ConfigureAwait(false) != task)
                 {
+                    // The abandoned read fails once the connection is closed; observe it so the runtime does not report an
+                    // unobserved task exception (shown in the server console as SocketException / IOException).
+                    task.Observe();
                     throw new OperationCanceledException(ct);
                 }
             }

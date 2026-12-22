@@ -52,9 +52,10 @@ namespace BetterRusted.Native
                 }
             }
             Directory.CreateDirectory(_shadowDirectory);
+            NativeCrashGuard.Start(Path.Combine(_directory, ".state"));
             foreach (var file in Directory.GetFiles(_directory, "*" + NativeLibraryLoader.Extension))
             {
-                Load(Discover(file).Info.Name);
+                LoadUnlessDisabled(Discover(file).Info.Name);
             }
             _watcher = new PluginWatcher(_directory, new[] { "*" + NativeLibraryLoader.Extension }, TimeSpan.FromMilliseconds(750),
                 (path, deleted) => MainThread.Post(() => OnFileChanged(path, deleted)));
@@ -63,10 +64,39 @@ namespace BetterRusted.Native
         /// <inheritdoc />
         public void Load(string name)
         {
+            // An explicit load (panel, console) re-enables a plugin that was disabled after a crash.
+            NativeCrashGuard.Enable(name);
+            LoadInternal(name);
+        }
+
+        private void LoadUnlessDisabled(string name)
+        {
+            if (NativeCrashGuard.IsDisabled(name, out var reason))
+            {
+                if (_plugins.TryGetValue(name, out var p))
+                {
+                    p.Info.State = BRPluginState.LoadError;
+                    p.Info.LastError = reason;
+                }
+                BRLog.Warning(Source, name + " not loaded: " + reason);
+                return;
+            }
+            LoadInternal(name);
+        }
+
+        private void LoadInternal(string name)
+        {
             MainThread.Assert("Load");
             if (!_plugins.TryGetValue(name, out var p))
             {
                 throw new ArgumentException("Unknown native plugin '" + name + "'");
+            }
+            var problems = new List<string>();
+            p.Info.Capabilities = BRPluginManifest.ReadCapabilities(p.Info.FilePath, problems);
+            p.DeniedLogged.Clear();
+            foreach (var problem in problems)
+            {
+                BRLog.Warning(name, problem);
             }
             if (p.IsLoaded)
             {
@@ -121,6 +151,7 @@ namespace BetterRusted.Native
             {
                 Unload(p.Info.Name);
             }
+            NativeCrashGuard.Stop();
         }
 
         /// <inheritdoc />
@@ -156,7 +187,8 @@ namespace BetterRusted.Native
             }
             Discover(path);
             BRLog.Info(Source, name + " changed on disk; reloading");
-            Load(name);
+            NativeCrashGuard.Enable(name);
+            LoadInternal(name);
         }
 
         private bool OpenLibrary(NativePlugin p)
@@ -244,6 +276,7 @@ namespace BetterRusted.Native
             p.Context = new BRPluginContext(p.Info.Name);
             NativeHost.Register(p);
             int rc;
+            var guard = NativeCrashGuard.Enter(p.Info.Name, -1);
             try
             {
                 rc = p.Init(NativeHost.Table, p.Handle);
@@ -252,6 +285,10 @@ namespace BetterRusted.Native
             {
                 rc = Interop.ErrInternal;
                 BRLog.Error(p.Info.Name, "br_plugin_init threw", ex);
+            }
+            finally
+            {
+                NativeCrashGuard.Exit(guard);
             }
             if (rc != Interop.Ok)
             {
@@ -274,6 +311,7 @@ namespace BetterRusted.Native
         {
             if (p.IsLoaded)
             {
+                var guard = NativeCrashGuard.Enter(p.Info.Name, -2);
                 try
                 {
                     p.Shutdown?.Invoke();
@@ -282,10 +320,16 @@ namespace BetterRusted.Native
                 {
                     BRLog.Error(p.Info.Name, "br_plugin_shutdown threw", ex);
                 }
+                finally
+                {
+                    NativeCrashGuard.Exit(guard);
+                }
                 p.Context?.Dispose();
                 p.Context = null;
                 NativeHost.Unregister(p);
                 p.CommandCallbacks.Clear();
+                p.Timers.Clear();
+                p.TimerCallbacks.Clear();
                 p.Invocations.Clear();
                 BRLog.Info(Source, "Unloaded native " + p.Info.Name);
                 BRHooks.PluginUnloaded.Invoke(p.Info.Name);

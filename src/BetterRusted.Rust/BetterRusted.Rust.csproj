@@ -10,6 +10,10 @@
   <ItemGroup>
     <ProjectReference Include="..\BetterRusted.Core\BetterRusted.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- Hook manifests (data): resolved at startup, patched when a plugin subscribes. -->
+    <EmbeddedResource Include="Hooks\manifest\*.json" LogicalName="BetterRusted.Hooks.%(Filename).json" />
+  </ItemGroup>
   <ItemGroup Condition="'$(RustAvailable)' == 'true'">
     <GameAssembly Include="$(RustManagedDir)\*.dll"
                   Exclude="$(RustManagedDir)\mscorlib.dll;$(RustManagedDir)\netstandard.dll;$(RustManagedDir)\System.dll;$(RustManagedDir)\System.*.dll;$(RustManagedDir)\Microsoft.*.dll;$(RustManagedDir)\Mono.*.dll;$(RustManagedDir)\BetterRusted.*.dll" />

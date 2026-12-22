@@ -1,5 +1,7 @@
 using System;
+using System.Linq;
 using BetterRusted.Logging;
+using BetterRusted.Rust.Hooks;
 using BetterRusted.Rust.Patches;
 using HarmonyLib;
 using UnityEngine;
@@ -31,10 +33,48 @@ namespace BetterRusted.Rust
             typeof(PlayerDisconnectPatch),
             typeof(ChatPatch),
             typeof(ConsoleCommandPatch),
+            typeof(FrameworkConsoleCommandPatch),
             typeof(EntitySpawnPatch),
             typeof(EntityKillPatch),
-            typeof(PlayerDeathPatch)
+            typeof(PlayerDeathPatch),
+            typeof(ChatFormatPatch),
+            typeof(GatherDispenserPatch),
+            typeof(GatherBonusPatch),
+            typeof(GatherPickupPatch),
+            typeof(GatherSplitGuardPatch),
+            typeof(GatherCreatePatch),
+            typeof(LootSpawnedPatch),
+            typeof(PlayerRespawnPatch),
+            typeof(WorldPrefabPatch),
+            typeof(VendingTransactionPatch),
+            typeof(WorldGenSpawnPatch),
+            typeof(WorldGenPriorityPatch),
+            typeof(TeamShareCupboardIdPatch),
+            typeof(TeamShareCupboardPlayerPatch),
+            typeof(TeamShareTurretIdPatch),
+            typeof(TeamShareTurretPlayerPatch),
+            typeof(TeamShareCodeLockOpenPatch),
+            typeof(TeamShareCodeLockClosePatch),
+            typeof(TeamShareCodeLockPermissionPatch),
+            typeof(TeamShareCodeLockSavePatch),
+            typeof(TeamShareKeyLockPatch),
+            typeof(TeamShareTeamAddPatch),
+            typeof(TeamShareTeamRemovePatch),
+            typeof(TeamShareTeamDisbandPatch),
+            typeof(EntityDamagePatch),
+            typeof(PlayerDamagePatch)
         };
+
+        /// <summary>
+        /// Registers the manifest and derived hooks so plugins can subscribe by name. Must run before the framework loads
+        /// plugins; game methods are patched lazily when a hook gets its first subscriber. Main thread.
+        /// </summary>
+        public static void PrepareHooks(string harmonyId, string rootDirectory)
+        {
+            _harmony ??= new Harmony(harmonyId);
+            DerivedHooks.Register();
+            ManifestHooks.Prepare(_harmony, rootDirectory);
+        }
 
         /// <summary>Installs the driver and patches. Main thread.</summary>
         public static void Install(string harmonyId, Action tick, Action shutdown)
@@ -46,9 +86,9 @@ namespace BetterRusted.Rust
             UnityEngine.Object.DontDestroyOnLoad(_driver);
             _driver.AddComponent<BRDriver>();
 
-            _harmony = new Harmony(harmonyId);
+            _harmony ??= new Harmony(harmonyId);
             int ok = 0, failed = 0;
-            foreach (var type in PatchTypes)
+            foreach (var type in PatchTypes.Concat(DerivedHooks.PatchTypes))
             {
                 try
                 {
@@ -62,6 +102,7 @@ namespace BetterRusted.Rust
                 }
             }
             BRLog.Info(Tag, "Game integration installed: " + ok + " patches applied, " + failed + " failed");
+            ManifestHooks.LogSummary();
         }
 
         /// <summary>Removes patches and the driver.</summary>
@@ -99,6 +140,10 @@ namespace BetterRusted.Rust
         private void Update()
         {
             RustIntegration.Safe("Tick", RustIntegration.Tick);
+            if (DerivedHooks.Frame != null && DerivedHooks.Frame.HasSubscribers)
+            {
+                DerivedHooks.Raise(DerivedHooks.Frame, Time.deltaTime);
+            }
             _fpsFrames++;
             _fpsWindow += Time.unscaledDeltaTime;
             if (_fpsWindow >= 1f)

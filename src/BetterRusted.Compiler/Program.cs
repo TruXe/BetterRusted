@@ -83,16 +83,23 @@ internal static class Program
             }
         }
 
-        var parse = new CSharpParseOptions(lang, DocumentationMode.None);
-        var tree = CSharpSyntaxTree.ParseText(source, parse, sourcePath, Encoding.UTF8);
+        var defines = (req["defines"]?.AsArray() ?? new JsonArray()).Select(d => d!.GetValue<string>()).ToArray();
+        var nullable = req["nullable"]?.GetValue<bool>() ?? true;
+        var parse = new CSharpParseOptions(lang, DocumentationMode.None, preprocessorSymbols: defines);
+        var trees = new List<SyntaxTree> { CSharpSyntaxTree.ParseText(source, parse, sourcePath, Encoding.UTF8) };
+        var extra = 0;
+        foreach (var x in req["extraSources"]?.AsArray() ?? new JsonArray())
+        {
+            trees.Add(CSharpSyntaxTree.ParseText(x!.GetValue<string>(), parse, "<generated" + (++extra) + ">.cs", Encoding.UTF8));
+        }
         var options = new CSharpCompilationOptions(
             OutputKind.DynamicallyLinkedLibrary,
             optimizationLevel: OptimizationLevel.Release,
             allowUnsafe: false,
-            nullableContextOptions: NullableContextOptions.Enable,
+            nullableContextOptions: nullable ? NullableContextOptions.Enable : NullableContextOptions.Disable,
             deterministic: true,
             concurrentBuild: false);
-        var compilation = CSharpCompilation.Create(assemblyName, new[] { tree }, references, options);
+        var compilation = CSharpCompilation.Create(assemblyName, trees, references, options);
 
         using var pe = new MemoryStream();
         using var pdb = new MemoryStream();

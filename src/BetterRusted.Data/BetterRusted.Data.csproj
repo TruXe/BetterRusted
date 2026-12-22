@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>BetterRusted.Data</RootNamespace>
   </PropertyGroup>
@@ -12,9 +12,11 @@
     <InternalsVisibleTo Include="BetterRusted.Tests" />
     <InternalsVisibleTo Include="BetterRusted.Admin" />
     <InternalsVisibleTo Include="BetterRusted.Bootstrap" />
+    <InternalsVisibleTo Include="BetterRusted.Host" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="BCrypt.Net-Next" Version="4.0.3" />
-    <PackageReference Include="MySqlConnector" Version="2.6.2" />
+    <!-- 2.2.x: later versions need System.Diagnostics.DiagnosticSource 7+/8 (Metrics); RustDedicated ships 6.0. -->
+    <PackageReference Include="MySqlConnector" Version="2.2.7" />
   </ItemGroup>
 </Project>

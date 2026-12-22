@@ -28,6 +28,11 @@ namespace BetterRusted.Admin.Api
             MapPlugins(router, s);
             MapConsoleAndChat(router, s);
             MapSettings(router, s);
+            ProfilerEndpoints.Map(router);
+            WorldEndpoints.Map(router);
+            RegistryEndpoints.Map(router);
+            WipeEndpoints.Map(router);
+            BRServices.Timers.Every(BRFrameworkOwner.Instance, 15, WipeScheduler.Tick);
         }
 
         private static void MapDashboard(ApiRouter router, AdminServices s)
@@ -116,6 +121,8 @@ namespace BetterRusted.Admin.Api
                     ["title"] = g.Title,
                     ["rank"] = g.Rank,
                     ["parent"] = g.Parent,
+                    ["chatPrefix"] = g.ChatPrefix,
+                    ["chatColor"] = g.ChatColor,
                     ["permissions"] = perms.GroupPermissions(g.Name),
                     ["effective"] = perms.EffectiveGroupPermissions(g.Name),
                     ["members"] = perms.GroupMembers(g.Name).Count,
@@ -181,9 +188,19 @@ namespace BetterRusted.Admin.Api
             var title = ctx.OptionalString("title", 64, name);
             var rank = ctx.Body().GetInt("rank", 0);
             var parent = ctx.OptionalString("parent", 32);
-            BRServices.Permissions.SaveGroup(new BRGroup(name, title.Length == 0 ? name : title, rank, parent.Length == 0 ? null : parent));
+            var chatPrefix = ctx.OptionalString("chatPrefix", 32).Trim();
+            var chatColor = ctx.OptionalString("chatColor", 7).Trim();
+            if (!BRGroup.IsValidColor(chatColor))
+            {
+                throw ApiException.BadRequest("chatColor must be #RGB or #RRGGBB");
+            }
+            BRServices.Permissions.SaveGroup(new BRGroup(name, title.Length == 0 ? name : title, rank, parent.Length == 0 ? null : parent,
+                chatPrefix, chatColor));
             ctx.AuditTarget = name;
-            ctx.AuditPayload = new JsonObject { ["title"] = title, ["rank"] = rank, ["parent"] = parent };
+            ctx.AuditPayload = new JsonObject
+            {
+                ["title"] = title, ["rank"] = rank, ["parent"] = parent, ["chatPrefix"] = chatPrefix, ["chatColor"] = chatColor
+            };
         }
 
         private static void MapPlugins(ApiRouter router, AdminServices s)
@@ -195,7 +212,7 @@ namespace BetterRusted.Admin.Api
                 var items = plugins.Select(p => (object?)new JsonObject
                 {
                     ["name"] = p.Name,
-                    ["kind"] = p.Kind == BRPluginKind.CSharp ? "csharp" : "native",
+                    ["kind"] = p.Kind == BRPluginKind.CSharp ? "csharp" : p.Kind == BRPluginKind.Oxide ? "oxide" : "native",
                     ["version"] = p.Version,
                     ["author"] = p.Author,
                     ["description"] = p.Description,
@@ -247,9 +264,23 @@ namespace BetterRusted.Admin.Api
 
             router.Get("/api/plugins/{name}/config", BRAdminRole.Admin, ctx =>
             {
-                var cfg = ConfigFor(ctx.Route("name"));
+                var name = ctx.Route("name");
+                var cfg = ConfigFor(name);
                 var text = File.Exists(cfg.FilePath) ? File.ReadAllText(cfg.FilePath, Encoding.UTF8) : "{}";
-                return Task.FromResult<object?>(new JsonObject { ["exists"] = File.Exists(cfg.FilePath), ["text"] = text });
+                var result = new JsonObject { ["exists"] = File.Exists(cfg.FilePath), ["text"] = text, ["path"] = cfg.FilePath };
+                var schemaPath = SchemaFor(name, cfg.FilePath);
+                if (schemaPath != null)
+                {
+                    try
+                    {
+                        result["schema"] = BRJson.ParseObject(File.ReadAllText(schemaPath, Encoding.UTF8));
+                    }
+                    catch (JsonParseException ex)
+                    {
+                        result["schemaError"] = Path.GetFileName(schemaPath) + ": " + ex.Message;
+                    }
+                }
+                return Task.FromResult<object?>(result);
             });
 
             router.Mutate("PUT", "/api/plugins/{name}/config", BRAdminRole.Admin, "plugin.config", ctx =>
@@ -289,7 +320,23 @@ namespace BetterRusted.Admin.Api
         private static BRPluginConfig ConfigFor(string name)
         {
             var info = BRServices.Plugins.Find(name) ?? throw ApiException.NotFound("No such plugin");
-            return new BRPluginConfig(BRServices.Paths.PluginConfigDir, info.Name);
+            var dir = info.Kind == BRPluginKind.Oxide ? Path.Combine(BRServices.Paths.Root, "oxide", "config") : BRServices.Paths.PluginConfigDir;
+            return new BRPluginConfig(dir, info.Name);
+        }
+
+        /// <summary>
+        /// Optional JSON schema for the settings form: &lt;Plugin&gt;.schema.json next to the config file or next to the plugin file.
+        /// Without one the panel builds the form from the current values.
+        /// </summary>
+        private static string? SchemaFor(string name, string configPath)
+        {
+            var info = BRServices.Plugins.Find(name);
+            var candidates = new List<string> { Path.Combine(Path.GetDirectoryName(configPath) ?? ".", (info?.Name ?? name) + ".schema.json") };
+            if (info != null)
+            {
+                candidates.Add(Path.Combine(Path.GetDirectoryName(info.FilePath) ?? ".", info.Name + ".schema.json"));
+            }
+            return candidates.FirstOrDefault(File.Exists);
         }
 
         private static void MapConsoleAndChat(ApiRouter router, AdminServices s)

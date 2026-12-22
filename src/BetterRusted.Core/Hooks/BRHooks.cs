@@ -53,6 +53,43 @@ namespace BetterRusted.Hooks
         public static readonly HookSlot<BRPlayer, BRDeathInfo> PlayerDeath = Add(new HookSlot<BRPlayer, BRDeathInfo>("OnBetterPlayerDeath", true,
             "Player about to die (victim, info). Cancel prevents the death."));
 
+        /// <summary>
+        /// A chat message that passed <see cref="PlayerChat"/> is about to be sent. Subscribers change the display name, name color or
+        /// message (rich text allowed); when anything changed the framework sends the message itself.
+        /// </summary>
+        public static readonly HookSlot<BRChatFormat> PlayerChatFormat = Add(new HookSlot<BRChatFormat>("OnBetterPlayerChatFormat", false,
+            "Chat message about to be sent (format). Change Name, NameColor or Message. Not cancellable."));
+
+        /// <summary>A player gains resources from gathering or picking up. Change Amount to scale it. Hot path.</summary>
+        public static readonly HookSlot<BRGatherInfo> GatherItem = Add(new HookSlot<BRGatherInfo>("OnBetterGatherItem", false,
+            "Resource gathered or picked up (info). Change Amount. Not cancellable. Hot path."));
+
+        /// <summary>A loot container was filled (at spawn or refresh). Hot path at server start.</summary>
+        public static readonly HookSlot<BREntity> LootSpawned = Add(new HookSlot<BREntity>("OnBetterLootSpawned", false,
+            "Loot container filled (entity). Not cancellable. Hot path at server start."));
+
+        /// <summary>A player respawned (after the game gave its default items).</summary>
+        public static readonly HookSlot<BRPlayer> PlayerRespawned = Add(new HookSlot<BRPlayer>("OnBetterPlayerRespawned", false,
+            "Player respawned. Not cancellable."));
+
+        /// <summary>A map prefab is about to spawn while the world loads. Cancel skips it (removes monuments).</summary>
+        public static readonly HookSlot<BRWorldPrefab> WorldPrefabSpawn = Add(new HookSlot<BRWorldPrefab>("OnBetterWorldPrefabSpawn", true,
+            "Map prefab about to spawn during world load. Cancel skips it."));
+
+        /// <summary>
+        /// Procedural map generation considers placing a monument (Path is its prefab). Cancel keeps it off the generated map:
+        /// no space is reserved and no roads lead to it. Only runs when a new map is generated (new seed, size or game version).
+        /// </summary>
+        public static readonly HookSlot<BRWorldPrefab> WorldGenMonument = Add(new HookSlot<BRWorldPrefab>("OnBetterWorldGenMonument", true,
+            "Map generation considers a monument (prefab). Cancel excludes it from the generated map."));
+
+        /// <summary>
+        /// A player deals damage, directly or through an entity they own (turret, trap, fire, explosive). Cancel prevents it.
+        /// Damage without a player behind it (animals, NPCs, decay, falls) does not raise this hook.
+        /// </summary>
+        public static readonly HookSlot<BRDamageInfo> EntityDamage = Add(new HookSlot<BRDamageInfo>("OnBetterEntityDamage", true,
+            "A player deals damage (info). Cancel prevents it. Hot path."));
+
         /// <summary>A plugin finished loading.</summary>
         public static readonly HookSlot<string> PluginLoaded = Add(new HookSlot<string>("OnBetterPluginLoaded", false,
             "Plugin loaded (name). Not cancellable."));
@@ -75,6 +112,13 @@ namespace BetterRusted.Hooks
             {
                 list.AddRange(slot.Subscriptions);
             }
+            foreach (var slot in GameHooks.All)
+            {
+                if (slot.HasSubscribers)
+                {
+                    list.AddRange(slot.Subscriptions);
+                }
+            }
             return list;
         }
 
@@ -86,6 +130,7 @@ namespace BetterRusted.Hooks
             {
                 n += slot.RemoveAll(owner);
             }
+            n += GameHooks.RemoveAll(owner);
             return n;
         }
 

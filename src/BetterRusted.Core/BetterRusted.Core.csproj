@@ -1,15 +1,18 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>BetterRusted</RootNamespace>
     <NoWarn>$(NoWarn.Replace(';CS1591',''))</NoWarn>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="BetterRusted.Tests" />
+    <InternalsVisibleTo Include="BetterRusted.Testing" />
     <InternalsVisibleTo Include="BetterRusted.CSharp" />
     <InternalsVisibleTo Include="BetterRusted.Native" />
     <InternalsVisibleTo Include="BetterRusted.Rust" />
     <InternalsVisibleTo Include="BetterRusted.Admin" />
     <InternalsVisibleTo Include="BetterRusted.Data" />
     <InternalsVisibleTo Include="BetterRusted.Bootstrap" />
+    <InternalsVisibleTo Include="BetterRusted.Host" />
+    <InternalsVisibleTo Include="BetterRusted.OxideCompat" />
   </ItemGroup>
 </Project>

@@ -1,6 +1,6 @@
 # BetterRusted Architecture
 
-Status: implemented (Phases 2 to 7). Rust server internals remain UNVERIFIED: no RustDedicated install was available to the build environment (section 0).
+Status: implemented and running on release#133097 (build 27502668). The UNVERIFIED notes in sections 0 and 9 date from the first build environment, which had no game install. Every game target is now checked mechanically by `tools/BetterRusted.HookVerify` against the installed `Assembly-CSharp.dll` (section 12), and the installer runs that check on every update.
 
 ## 0. Discovery results and verification status
 
@@ -202,3 +202,32 @@ Shutdown (`ServerMgr.Shutdown` prefix, `OnApplicationQuit` fallback, or `OnUnloa
 - MySQL defaults: `127.0.0.1:3306`, database `betterrusted`, user and password from `betterrusted.json` only.
 - Dispatcher budget 2 ms/frame; write queue 50 000 items; batch 500; flush 1 s.
 - Admin bind `0.0.0.0:8777`, no TLS by default (TLS certificate automation is out of scope; an optional PFX path in config enables `SslStream`).
+
+## 12. Hook manifest, derived hooks and Oxide compatibility
+
+- **Typed hooks** (`BRHooks`, section 5) stay as they are: BetterRusted wrapper arguments, used by C# `BetterPlugin`s and, through
+  hook ids 1-18, by native plugins.
+- **Manifest hooks** (`GameHooks`, `GameHookSlot` in Core) are data: `src/BetterRusted.Rust/Hooks/manifest/*.json` (embedded) plus
+  optional `betterrusted/config/hooks/*.json`. Each entry names a game method (Cecil notation, exact parameter list), prefix or
+  postfix, the arguments passed to subscribers (`this`, `aN`, member paths such as `a0.player`) and the result semantics
+  (`none`, `exitWhenValidType`, `exitWhenNonNull`). Arguments are raw game objects, so Oxide plugins get what they expect.
+  `oxide.json` is generated from Oxide's MIT-licensed `Rust.opj` by `HookVerify import-oxide`, which keeps only entries that
+  resolve against the current game build and can be expressed as a prefix or postfix.
+- **Lazy patching.** `ManifestHooks.Prepare` (called by the HarmonyMods entry before the framework starts, so plugins can subscribe
+  by name) resolves every entry. A game method is patched only when one of its hooks gets its first subscriber
+  (`GameHooks.Activated`); unused hooks never touch game code. All manifest hooks share one generic prefix (void and
+  `PrefixResult<T>` per return type, verified on Harmony 2.3.1) and one postfix, which look up the entries of the patched method
+  and skip work when none has subscribers.
+- **Derived hooks** (`Hooks/DerivedHooks.cs`) carry Oxide names but are raised from hand-written patches because their arguments
+  only exist inside the method (`OnPlayerDisconnected`, `OnLootEntity`, `CanBuild`, `OnEntityBuilt`, `OnDispenserGather`, login
+  hooks, ...).
+- **Dispatch semantics** follow Oxide: every subscriber is called, the first non-null result wins, differing non-null results log a
+  conflict. Plugin methods are bound with `HookInvoker`: fewer parameters than arguments are allowed, overloads are chosen by
+  argument types, mismatching arguments skip the method for that call. C# `BetterPlugin`s bind manifest hooks by method name too.
+- **Verification.** `HookVerify verify` resolves every manifest entry and every `[HarmonyPatch]` target in `BetterRusted.Rust.dll`
+  with Mono.Cecil (the copy shipped in `RustDedicated_Data/Managed`) and fails on any missing type, overload, return type or
+  argument member. `install.ps1` runs it after building and writes `betterrusted/logs/hookcheck.log`; `updater.ps1` copies the
+  summary into `updater.log`. A failing manifest entry only disables that hook (the old build would lose it too, since manifests
+  are resolved at runtime), so by default the install continues; `-StrictHooks` aborts and keeps the previous build.
+- **Oxide compatibility** (`src/BetterRusted.OxideCompat`, optional, started by the HarmonyMods entry after the framework) is
+  described in [OXIDE_COMPAT.md](OXIDE_COMPAT.md).

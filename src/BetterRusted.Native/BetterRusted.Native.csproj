@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>BetterRusted.Native</RootNamespace>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
@@ -8,6 +8,8 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="BetterRusted.Tests" />
+    <InternalsVisibleTo Include="BetterRusted.Testing" />
     <InternalsVisibleTo Include="BetterRusted.Bootstrap" />
+    <InternalsVisibleTo Include="BetterRusted.Host" />
   </ItemGroup>
 </Project>

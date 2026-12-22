@@ -389,6 +389,9 @@
     ["mutes", "Mutes", "viewer"],
     ["groups", "Groups & permissions", "viewer"],
     ["plugins", "Plugins", "viewer"],
+    ["profiler", "Profiler", "viewer"],
+    ["map", "Live map", "viewer"],
+    ["wipes", "Wipes", "admin"],
     ["console", "Console", "viewer"],
     ["chat", "Chat", "viewer"],
     ["audit", "Audit log", "admin"],
@@ -625,6 +628,27 @@
             if (v) post("/permissions", { permission: v.permission, granted: true }, "Granted");
           } }) : null))));
 
+    if (p.authLevel !== undefined && p.authLevel !== null) {
+      const levels = ["None", "Moderator (auth level 1)", "Owner / super admin (auth level 2)"];
+      const card = h("div", { class: "card" },
+        h("h3", { text: "Rust admin (vanilla)" }),
+        h("p", { class: "muted", text: "Stored in the server's users.cfg, same as the ownerid and moderatorid console commands. Applies immediately if the player is online." }),
+        h("div", { class: "toolbar" },
+          h("span", null, "Current: ", h("strong", { text: levels[p.authLevel] || String(p.authLevel) })),
+          h("span", { class: "grow" }),
+          canRole("owner") ? [2, 1, 0].filter((l) => l !== p.authLevel).map((l) => h("button", {
+            class: l === 2 ? "small primary" : "small",
+            text: l === 0 ? "Remove admin" : l === 1 ? "Make moderator" : "Make owner (super admin)",
+            onclick: async () => {
+              if (!await confirmDialog("Set vanilla auth level of " + (p.name || p.steam_id) + " to: " + levels[l] + "?", "Apply")) return;
+              post("/authlevel", { level: l, name: p.name || "" }, "Auth level updated");
+            }
+          })) : h("span", { class: "muted", text: "owner role required to change" })));
+      root.appendChild(card);
+    }
+
+    if (canRole("moderator")) root.appendChild(inventoryCard(steamId));
+
     const tabs = h("div", { class: "tabs" });
     const pane = h("div", { class: "card" });
     const sections = {
@@ -747,6 +771,19 @@
   VIEWS.bans = sanctionsView("bans");
   VIEWS.mutes = sanctionsView("mutes");
 
+  function normColor(c) {
+    if (!c) return "#ffffff";
+    if (/^#[0-9a-fA-F]{3}$/.test(c)) return "#" + c[1] + c[1] + c[2] + c[2] + c[3] + c[3];
+    return /^#[0-9a-fA-F]{6}$/.test(c) ? c.toLowerCase() : "#ffffff";
+  }
+
+  function prefixChip(g) {
+    if (!g.chatPrefix) return null;
+    const chip = h("span", { class: "chat-prefix", text: g.chatPrefix, title: "Chat prefix" });
+    chip.style.color = normColor(g.chatColor);
+    return chip;
+  }
+
   VIEWS.groups = async (root) => {
     const [groups, perms] = await Promise.all([api("GET", "/api/groups"), api("GET", "/api/permissions")]);
     const names = groups.items.map((g) => g.name);
@@ -754,7 +791,9 @@
       g ? null : { name: "name", label: "Name", required: true, maxlength: 32, hint: "lowercase letters, digits, _ and -" },
       { name: "title", label: "Title", value: g ? g.title : "", maxlength: 64 },
       { name: "rank", label: "Rank", type: "number", value: g ? g.rank : 0 },
-      { name: "parent", label: "Inherits from", type: "select", value: g && g.parent ? g.parent : "", options: [["", "(none)"]].concat(names.filter((n) => !g || n !== g.name)) }
+      { name: "parent", label: "Inherits from", type: "select", value: g && g.parent ? g.parent : "", options: [["", "(none)"]].concat(names.filter((n) => !g || n !== g.name)) },
+      { name: "chatPrefix", label: "Chat prefix", value: g ? g.chatPrefix || "" : "", maxlength: 32, placeholder: "[VIP]", hint: "shown before member names by BetterChat; empty for none" },
+      { name: "chatColor", label: "Prefix color", type: "color", value: normColor(g && g.chatColor) }
     ].filter(Boolean);
     root.appendChild(h("h1", { text: "Groups & permissions" }));
     if (canRole("admin")) {
@@ -770,6 +809,7 @@
       const head = h("div", { class: "toolbar" },
         h("h2", { text: g.name }),
         h("span", { class: "muted", text: g.title + ", rank " + g.rank + (g.parent ? ", inherits " + g.parent : "") + ", " + g.members + " members" + (g.builtIn ? ", built-in" : "") }),
+        prefixChip(g),
         h("span", { class: "grow" }));
       if (canRole("admin")) {
         head.appendChild(h("button", { class: "small", text: "Edit", onclick: async () => {
@@ -812,6 +852,7 @@
     if (args[0] && args[1] === "config") return pluginConfig(root, args[0]);
     const d = await api("GET", "/api/plugins");
     root.appendChild(h("h1", { text: "Plugins" }));
+    if (canRole("admin")) root.appendChild(registryCard());
     const call = async (p, a) => {
       await act(api("POST", "/api/plugins/" + encodeURIComponent(p.name) + "/" + a, {}), p.name + ": " + a + " requested").catch(() => {});
       setTimeout(route, 600);
@@ -855,27 +896,432 @@
     if (!d.items.length) root.appendChild(h("p", { class: "muted", text: "No plugins found in the plugins and native folders." }));
   };
 
+  // Plugin registry: install and update plugins from a registry index (HTTPS, SHA-256 checked on the server).
+  function registryCard() {
+    const card = h("div", { class: "card" });
+    const body = h("div");
+    const head = h("div", { class: "toolbar" }, h("h2", { text: "Plugin registry" }), h("span", { class: "grow" }));
+    card.appendChild(head);
+    card.appendChild(body);
+    let open = false;
+    const toggle = h("button", { class: "small", text: "Show", onclick: () => { open = !open; toggle.textContent = open ? "Hide" : "Show"; if (open) load(); else clear(body); } });
+    head.appendChild(toggle);
+    async function load() {
+      clear(body);
+      body.appendChild(h("p", { class: "muted", text: "Loading the registry index..." }));
+      const d = await api("GET", "/api/registry").catch((e) => ({ error: e.message }));
+      clear(body);
+      if (canRole("owner")) {
+        const url = h("input", { type: "url", placeholder: "https://example.com/betterrusted-registry.json", value: (d && d.url) || "" });
+        body.appendChild(h("div", { class: "toolbar" }, h("span", { text: "Index URL" }), url, h("button", { class: "small", text: "Save", onclick: async () => {
+          await act(api("PUT", "/api/registry", { url: url.value.trim() }), "Registry URL saved").catch(() => {});
+          load();
+        } })));
+      }
+      if (d.error) { body.appendChild(h("div", { class: "banner bad", text: d.error })); return; }
+      if (!d.url) { body.appendChild(h("p", { class: "muted", text: "No registry configured." + (canRole("owner") ? " Enter the URL of a registry index above." : "") })); return; }
+      for (const problem of d.problems || []) body.appendChild(h("div", { class: "banner", text: "Index entry skipped: " + problem }));
+      body.appendChild(dataTable([
+        { label: "Plugin", key: "name" },
+        { label: "Kind", key: "kind" },
+        { label: "Version", key: "version" },
+        { label: "Installed", render: (r) => r.installedVersion || "-" },
+        { label: "Description", key: "description" },
+        { label: "", render: (r) => canRole("owner") && (!r.installedVersion || r.updateAvailable) ? h("button", {
+          class: "small primary", text: r.installedVersion ? "Update" : "Install",
+          onclick: async () => {
+            if (!await confirmDialog((r.installedVersion ? "Update " : "Install ") + r.name + " " + r.version + " by " + (r.author || "unknown") + "?", "Install")) return;
+            await act(api("POST", "/api/registry/install", { name: r.name }), r.name + " installed; it loads in a few seconds").catch(() => {});
+            setTimeout(route, 2000);
+          } }) : "" }
+      ], d.plugins, { empty: "The registry lists no plugins" }));
+    }
+    return card;
+  }
+
+  // Inventory of a player who is on the server (online or sleeping): view for moderators, edit and give for admins.
+  function inventoryCard(steamId) {
+    const card = h("div", { class: "card" }, h("h3", { text: "Inventory" }));
+    const body = h("div", null, h("p", { class: "muted", text: "Loading..." }));
+    card.appendChild(body);
+    const base = "/api/players/" + encodeURIComponent(steamId) + "/inventory";
+    async function load() {
+      const d = await api("GET", base).catch((e) => ({ error: e.message }));
+      clear(body);
+      if (d.error) { body.appendChild(h("p", { class: "muted", text: d.error })); return; }
+      if (!d.present) { body.appendChild(h("p", { class: "muted", text: "The player is not on the server (neither online nor sleeping)." })); return; }
+      for (const [key, label] of [["wear", "Clothing"], ["belt", "Belt"], ["main", "Main"]]) {
+        body.appendChild(h("h4", { text: label }));
+        body.appendChild(dataTable([
+          { label: "Slot", key: "slot", align: "right" },
+          { label: "Item", key: "item", cls: "mono" },
+          { label: "Amount", render: (r) => canRole("admin") ? amountEditor(key, r) : String(r.amount), align: "right" },
+          { label: "Skin", key: "skin", cls: "mono" }
+        ], d[key], { empty: "Empty" }));
+      }
+      if (canRole("admin")) {
+        const item = h("input", { type: "text", placeholder: "shortname, e.g. rifle.ak" });
+        const amount = h("input", { type: "number", value: "1", min: "1" });
+        const where = h("select", null, ["main", "belt", "wear"].map((c) => h("option", { value: c, text: c })));
+        body.appendChild(h("div", { class: "toolbar" }, item, amount, where, h("button", { class: "small primary", text: "Give", onclick: async () => {
+          const r = await act(api("POST", base + "/give", { item: item.value.trim(), amount: parseInt(amount.value, 10) || 1, container: where.value }), "Given").catch(() => null);
+          if (r && r.fitted === false) toast("Inventory full: the item was dropped at the player's feet");
+          load();
+        } })));
+      }
+    }
+    function amountEditor(container, r) {
+      const input = h("input", { type: "number", value: String(r.amount), min: "0", max: String(r.maxStack || 1000000), class: "narrow" });
+      return h("span", null, input, h("button", { class: "small", text: "Set", onclick: async () => {
+        const n = parseInt(input.value, 10);
+        if (isNaN(n) || n < 0) return;
+        if (n === 0 && !await confirmDialog("Remove " + r.item + " from slot " + r.slot + "?", "Remove")) return;
+        await act(api("POST", base + "/set", { container, slot: r.slot, amount: n }), "Updated").catch(() => {});
+        load();
+      } }));
+    }
+    load();
+    return card;
+  }
+
+  // Live map: rendered world map with players (refreshed every 3 s), plugin zone markers and monuments.
+  VIEWS.map = async (root) => {
+    root.appendChild(h("h1", { text: "Live map" }));
+    const info = h("p", { class: "muted", text: "Rendering the map (first time only, takes a few seconds)..." });
+    root.appendChild(info);
+    const d = await api("GET", "/api/map");
+    const img = new Image();
+    img.src = d.image;
+    await new Promise((resolve) => { img.onload = resolve; img.onerror = resolve; });
+    const canvas = h("canvas", { class: "live-map" });
+    canvas.width = img.naturalWidth || d.width;
+    canvas.height = img.naturalHeight || d.height;
+    const toggles = { players: true, zones: true, monuments: true };
+    const bar = h("div", { class: "toolbar" }, Object.keys(toggles).map((k) => {
+      const box = h("input", { type: "checkbox" });
+      box.checked = true;
+      box.onchange = () => { toggles[k] = box.checked; draw(); };
+      return h("label", { class: "cfg-check" }, box, " " + k);
+    }));
+    const list = h("div");
+    root.appendChild(bar);
+    root.appendChild(h("div", { class: "map-wrap" }, canvas));
+    root.appendChild(list);
+    const ctx2 = canvas.getContext("2d");
+    const size = d.worldSize;
+    const px = (x) => (x + size / 2) / size * canvas.width;
+    const pz = (z) => (size / 2 - z) / size * canvas.height;
+    const scale = canvas.width / size;
+    let state = { players: [], markers: [], monuments: [] };
+    function draw() {
+      ctx2.drawImage(img, 0, 0, canvas.width, canvas.height);
+      if (toggles.zones) {
+        for (const m of state.markers) {
+          ctx2.globalAlpha = Math.max(0.15, Math.min(0.6, m.alpha * 2));
+          ctx2.fillStyle = m.color;
+          ctx2.beginPath();
+          ctx2.arc(px(m.x), pz(m.z), Math.max(2, m.radius * scale), 0, Math.PI * 2);
+          ctx2.fill();
+        }
+        ctx2.globalAlpha = 1;
+      }
+      ctx2.font = "12px sans-serif";
+      if (toggles.monuments) {
+        ctx2.fillStyle = "#f2f2f2";
+        for (const m of state.monuments) {
+          ctx2.fillText(m.name, px(m.x) + 4, pz(m.z) - 4);
+        }
+      }
+      if (toggles.players) {
+        for (const p of state.players) {
+          const x = px(p.x), y = pz(p.z);
+          ctx2.fillStyle = p.dead ? "#888" : "#ffd23f";
+          ctx2.beginPath();
+          ctx2.arc(x, y, 5, 0, Math.PI * 2);
+          ctx2.fill();
+          const a = (p.yaw - 90) * Math.PI / 180;
+          ctx2.strokeStyle = "#ffd23f";
+          ctx2.beginPath();
+          ctx2.moveTo(x, y);
+          ctx2.lineTo(x + Math.cos(a) * 12, y + Math.sin(a) * 12);
+          ctx2.stroke();
+          ctx2.fillStyle = "#fff";
+          ctx2.fillText(p.name, x + 7, y + 4);
+        }
+      }
+    }
+    async function load() {
+      state = await api("GET", "/api/map/state");
+      info.textContent = "World size " + size + " m, " + state.players.length + " player(s) online, " + state.markers.length + " zone marker(s). Updates every 3 seconds.";
+      draw();
+      clear(list);
+      list.appendChild(dataTable([
+        { label: "Player", render: (r) => h("a", { href: "#/players/" + r.steamId, text: r.name }) },
+        { label: "Position", render: (r) => Math.round(r.x) + ", " + Math.round(r.z), cls: "mono" },
+        { label: "", render: (r) => r.dead ? "dead" : "" }
+      ], state.players, { empty: "Nobody online" }));
+    }
+    await load();
+    const timer = setInterval(() => load().catch(() => {}), 3000);
+    onCleanup(() => clearInterval(timer));
+  };
+
+  VIEWS.wipes = async (root) => {
+    root.appendChild(h("h1", { text: "Scheduled wipes" }));
+    const body = h("div");
+    root.appendChild(body);
+    async function load() {
+      const d = await api("GET", "/api/wipes");
+      clear(body);
+      body.appendChild(h("p", { class: "muted", text: "Players get a " + Math.round(d.noticeSeconds / 60) + "-minute countdown. At the time the server saves and quits; " +
+        "the updater moves the map and save files (and blueprints for a full wipe) to the backups folder, sets the seed and starts the server again. Nothing is deleted." }));
+      if (!d.supported) body.appendChild(h("div", { class: "banner bad", text: "Automatic wipes need a Windows server (updater.ps1)." }));
+      body.appendChild(dataTable([
+        { label: "When", render: (r) => fmtTime(r.at), cls: "nowrap" },
+        { label: "Type", key: "type" },
+        { label: "Seed", key: "seed", cls: "mono" },
+        { label: "State", render: (r) => h("span", { class: r.state === "failed" || r.state === "missed" ? "st-bad" : r.state === "done" ? "st-ok" : "st-warn", text: r.state }) },
+        { label: "Note", render: (r) => r.message || "" },
+        { label: "", render: (r) => canRole("owner") && (r.state === "scheduled" || r.state === "announced") ? h("button", { class: "small", text: "Cancel", onclick: async () => {
+          if (!await confirmDialog("Cancel the " + r.type + " wipe at " + fmtTime(r.at) + "?", "Cancel wipe")) return;
+          await act(api("DELETE", "/api/wipes/" + encodeURIComponent(r.id)), "Wipe cancelled").catch(() => {});
+          load();
+        } }) : "" }
+      ], d.wipes, { empty: "No wipes scheduled" }));
+      if (!canRole("owner")) return;
+      const at = h("input", { type: "datetime-local" });
+      const type = h("select", null, h("option", { value: "map", text: "Map wipe" }), h("option", { value: "full", text: "Full wipe (map + blueprints)" }));
+      const seed = h("select", null, ["random", "next", "keep", "custom"].map((s) => h("option", { value: s, text: s === "next" ? "next from seed list" : s === "keep" ? "keep current seed" : s })));
+      const custom = h("input", { type: "number", min: "1", max: "2147483647", placeholder: "seed", class: "narrow hidden" });
+      seed.onchange = () => custom.classList.toggle("hidden", seed.value !== "custom");
+      body.appendChild(h("h2", { text: "Schedule a wipe" }));
+      body.appendChild(h("div", { class: "toolbar" }, at, type, seed, custom, h("button", { class: "primary small", text: "Schedule", onclick: async () => {
+        if (!at.value) { toast("Pick a date and time", true); return; }
+        const when = new Date(at.value);
+        const s = seed.value === "custom" ? String(parseInt(custom.value, 10) || "") : seed.value;
+        if (!await confirmDialog(type.options[type.selectedIndex].text + " on " + when.toLocaleString() + " with seed " + s + "?", "Schedule")) return;
+        await act(api("POST", "/api/wipes", { at: when.toISOString(), type: type.value, seed: s }), "Wipe scheduled").catch(() => {});
+        load();
+      } })));
+      const seeds = h("textarea", { class: "cfg-json", value: d.seeds.join("\n"), placeholder: "one seed per line" });
+      body.appendChild(h("h2", { text: "Seed list (used by \"next\")" }));
+      body.appendChild(seeds);
+      body.appendChild(h("div", { class: "toolbar" }, h("button", { class: "small", text: "Save seed list", onclick: async () => {
+        const list = seeds.value.split(/\s+/).filter((x) => x).map((x) => parseInt(x, 10));
+        if (list.some((n) => isNaN(n) || n < 1 || n > 2147483647)) { toast("Seeds must be numbers from 1 to 2147483647", true); return; }
+        await act(api("PUT", "/api/wipes/seeds", { seeds: list }), "Seed list saved").catch(() => {});
+        load();
+      } })));
+    }
+    await load();
+  };
+
+  function fmtBytes(v) {
+    if (!v) return "0";
+    if (v < 1024) return v + " B";
+    if (v < 1048576) return (v / 1024).toFixed(1) + " KB";
+    return (v / 1048576).toFixed(1) + " MB";
+  }
+
+  VIEWS.profiler = async (root) => {
+    root.appendChild(h("h1", { text: "Profiler" }));
+    const intro = h("p", { class: "muted" });
+    const toolbar = h("div", { class: "toolbar" });
+    const summary = h("div");
+    const detail = h("div");
+    root.appendChild(intro);
+    root.appendChild(toolbar);
+    root.appendChild(summary);
+    root.appendChild(detail);
+    let paused = false;
+    const pauseBtn = h("button", { class: "small", text: "Pause", onclick: () => { paused = !paused; pauseBtn.textContent = paused ? "Resume" : "Pause"; } });
+    toolbar.appendChild(pauseBtn);
+    if (canRole("admin")) {
+      toolbar.appendChild(h("button", { class: "small", text: "Reset counters", onclick: async () => { await api("POST", "/api/profiler/reset"); await load(); } }));
+    }
+    const ms = (v) => (v === 0 ? "0" : v < 0.01 ? v.toFixed(4) : v.toFixed(2));
+    const warn = (r) => r.warning ? h("span", { class: "st-bad", text: r.warning }) : (r.suspended ? h("span", { class: "st-bad", text: "suspended" }) : "");
+    async function load() {
+      const d = await api("GET", "/api/profiler");
+      intro.textContent = "Main-thread time spent in each plugin. \"Last minute\" columns cover the last " + d.windowSeconds +
+        " seconds; a source is flagged above " + d.budgetMsPerSecond + " ms per second or for a single call over " + d.slowCallMs +
+        " ms. Allocation tracking: " + (d.allocations ? "on" : "not supported by the server runtime") + ".";
+      clear(summary);
+      summary.appendChild(h("h2", { text: "By plugin" }));
+      summary.appendChild(dataTable([
+        { label: "Plugin", key: "plugin" },
+        { label: "Last minute ms", render: (r) => ms(r.recentMs), align: "right" },
+        { label: "ms/s", render: (r) => ms(r.recentMs / d.windowSeconds), align: "right" },
+        { label: "Calls (1 min)", render: (r) => fmtNumber(r.recentCalls), align: "right" },
+        { label: "Max ms (1 min)", render: (r) => ms(r.recentMaxMs), align: "right" },
+        { label: "Total ms", render: (r) => ms(r.totalMs), align: "right" },
+        { label: "Allocated", render: (r) => d.allocations ? fmtBytes(r.allocated) : "n/a", align: "right" },
+        { label: "Failures", render: (r) => r.failures ? h("span", { class: "st-bad", text: String(r.failures) }) : "0", align: "right" },
+        { label: "", render: warn }
+      ], d.plugins, { empty: "No plugin has run any hook, timer or command yet" }));
+      const w = d.watchdog;
+      summary.appendChild(h("h2", { text: "Watchdog" }));
+      summary.appendChild(h("p", { class: "muted", text: w.enabled
+        ? "Unloads a plugin after " + w.failureLimit + " exceptions within 10 seconds, or " + w.overrunLimit + " calls longer than " + w.overrunMs +
+          " ms within " + w.overrunWindowMinutes + " minutes. Load it again from the Plugins page after fixing it."
+        : "Disabled." }));
+      if (w.events.length) {
+        summary.appendChild(dataTable([
+          { label: "Time", render: (r) => fmtTime(r.at), cls: "nowrap" },
+          { label: "Plugin", key: "plugin" },
+          { label: "Reason", key: "reason" }
+        ], w.events));
+      }
+      clear(detail);
+      detail.appendChild(h("h2", { text: "By hook, timers and commands" }));
+      detail.appendChild(dataTable([
+        { label: "Plugin", key: "plugin" },
+        { label: "Source", key: "source", cls: "mono" },
+        { label: "Last minute ms", render: (r) => ms(r.recentMs), align: "right" },
+        { label: "Calls (1 min)", render: (r) => fmtNumber(r.recentCalls), align: "right" },
+        { label: "Avg ms", render: (r) => ms(r.avgMs), align: "right" },
+        { label: "Max ms", render: (r) => ms(r.maxMs), align: "right" },
+        { label: "Calls", render: (r) => fmtNumber(r.calls), align: "right" },
+        { label: "Allocated (1 min)", render: (r) => d.allocations ? fmtBytes(r.recentAllocated) : "n/a", align: "right" },
+        { label: "", render: warn }
+      ], d.rows));
+    }
+    await load();
+    const timer = setInterval(() => { if (!paused) load().catch(() => {}); }, 5000);
+    onCleanup(() => clearInterval(timer));
+  };
+
+  // Builds an editable form for a JSON value. The schema (JSON Schema subset: type, title, description, enum, minimum,
+  // maximum, properties, items, format "color") is optional; without it the form follows the current values.
+  function configForm(value, schema, label) {
+    schema = schema || {};
+    const type = schema.type || (Array.isArray(value) ? "array" : value === null ? "null" : typeof value);
+    const title = schema.title || label;
+    const describe = (el) => schema.description ? h("div", { class: "cfg-row" }, el, h("div", { class: "muted small", text: schema.description })) : el;
+    if (type === "object") {
+      const keys = Object.keys(Object.assign({}, schema.properties || {}, value || {}));
+      const children = keys.map((k) => {
+        const props = (schema.properties || {})[k] || {};
+        const v = value && k in value ? value[k] : (props.default !== undefined ? props.default : null);
+        return [k, configForm(v, props, k)];
+      });
+      const body = h("div", { class: "cfg-fields" }, children.map((c) => c[1].el));
+      const el = label === undefined ? body : h("fieldset", { class: "cfg-group" }, h("legend", { text: title }), schema.description ? h("p", { class: "muted small", text: schema.description }) : null, body);
+      return { el, get: () => { const o = {}; for (const [k, f] of children) o[k] = f.get(); return o; } };
+    }
+    if (type === "boolean") {
+      const box = h("input", { type: "checkbox" });
+      box.checked = !!value;
+      return { el: describe(h("label", { class: "cfg-check" }, box, " " + title)), get: () => box.checked };
+    }
+    if (type === "number" || type === "integer") {
+      const input = h("input", { type: "number", step: type === "integer" ? "1" : "any", value: value === null || value === undefined ? "" : String(value) });
+      if (schema.minimum !== undefined) input.min = schema.minimum;
+      if (schema.maximum !== undefined) input.max = schema.maximum;
+      return {
+        el: describe(h("label", { class: "cfg-field" }, h("span", { text: title }), input)),
+        get: () => {
+          const n = type === "integer" ? parseInt(input.value, 10) : parseFloat(input.value);
+          return isNaN(n) ? value : n;
+        }
+      };
+    }
+    if (type === "string") {
+      let input;
+      if (Array.isArray(schema.enum)) {
+        input = h("select", null, schema.enum.map((o) => h("option", { value: o, text: o })));
+        input.value = value === null || value === undefined ? schema.enum[0] : value;
+      } else if (schema.format === "color" || /^#[0-9a-fA-F]{6}$/.test(value || "")) {
+        input = h("input", { type: "color", value: value || "#ffffff" });
+      } else {
+        input = h("input", { type: "text", value: value === null || value === undefined ? "" : value });
+      }
+      return { el: describe(h("label", { class: "cfg-field" }, h("span", { text: title }), input)), get: () => input.value };
+    }
+    if (type === "array" && (value || []).every((x) => x === null || ["string", "number", "boolean"].includes(typeof x)) &&
+        (!schema.items || ["string", "number", "integer", "boolean"].includes(schema.items.type))) {
+      const kind = (schema.items && schema.items.type) || (value && value.length ? typeof value[0] : "string");
+      const list = h("div", { class: "cfg-list" });
+      const rows = [];
+      const addRow = (v) => {
+        const f = configForm(v, Object.assign({ type: kind === "number" ? "number" : kind }, schema.items || {}), "");
+        const row = h("div", { class: "cfg-list-row" }, f.el, h("button", { class: "small", text: "Remove", onclick: () => { row.remove(); rows.splice(rows.indexOf(f), 1); } }));
+        rows.push(f);
+        list.appendChild(row);
+      };
+      (value || []).forEach(addRow);
+      const add = h("button", { class: "small", text: "Add", onclick: () => addRow(kind === "number" || kind === "integer" ? 0 : kind === "boolean" ? false : "") });
+      return { el: describe(h("div", { class: "cfg-field" }, h("span", { text: title }), list, add)), get: () => rows.map((f) => f.get()) };
+    }
+    // Arrays of objects, nulls and anything else: edit that part as JSON.
+    const area = h("textarea", { class: "cfg-json", spellcheck: "false", value: JSON.stringify(value, null, 2) });
+    return {
+      el: describe(h("label", { class: "cfg-field" }, h("span", { text: title + " (JSON)" }), area)),
+      get: () => { try { return JSON.parse(area.value); } catch (e) { throw new Error(title + ": " + e.message); } }
+    };
+  }
+
   async function pluginConfig(root, name) {
     const d = await api("GET", "/api/plugins/" + encodeURIComponent(name) + "/config");
     const area = h("textarea", { spellcheck: "false", value: d.text });
     const err = h("div", { class: "error" });
+    const formHost = h("div", { class: "cfg-form" });
+    let form = null;
+    let mode = "form";
     root.appendChild(h("p", null, h("a", { href: "#/plugins", text: "Plugins" })));
     root.appendChild(h("h1", { text: name + " configuration" }));
+    root.appendChild(h("p", { class: "muted", text: d.path + (d.schema ? " (form from " + name + ".schema.json)" : "") }));
+    if (d.schemaError) root.appendChild(h("div", { class: "banner bad", text: "Schema ignored: " + d.schemaError }));
     if (!d.exists) root.appendChild(h("div", { class: "banner", text: "No config file exists yet. Saving creates it." }));
+    const buildForm = () => {
+      clear(formHost);
+      try {
+        form = configForm(JSON.parse(area.value || "{}"), d.schema || null);
+        formHost.appendChild(form.el);
+        return true;
+      } catch (e) {
+        err.textContent = "Cannot show the form: " + e.message;
+        return false;
+      }
+    };
+    const tabForm = h("button", { class: "small", text: "Form" });
+    const tabJson = h("button", { class: "small", text: "JSON" });
+    const show = (m) => {
+      err.textContent = "";
+      if (m === "json" && mode === "form" && form) {
+        try { area.value = JSON.stringify(form.get(), null, 2); } catch (e) { err.textContent = e.message; return; }
+      }
+      if (m === "form" && !buildForm()) m = "json";
+      mode = m;
+      formHost.classList.toggle("hidden", m !== "form");
+      area.classList.toggle("hidden", m !== "json");
+      tabForm.classList.toggle("primary", m === "form");
+      tabJson.classList.toggle("primary", m === "json");
+    };
+    tabForm.onclick = () => show("form");
+    tabJson.onclick = () => show("json");
+    root.appendChild(h("div", { class: "toolbar" }, tabForm, tabJson));
+    root.appendChild(formHost);
     root.appendChild(area);
     root.appendChild(err);
+    show("form");
     root.appendChild(h("div", { class: "toolbar" },
       h("button", { class: "primary", text: "Save", onclick: async () => {
         err.textContent = "";
-        const r = await act(api("PUT", "/api/plugins/" + encodeURIComponent(name) + "/config", { text: area.value }), "Saved").catch(() => null);
+        let text = area.value;
+        if (mode === "form") {
+          try { text = JSON.stringify(form.get(), null, 2); area.value = text; } catch (e) { err.textContent = e.message; return; }
+        }
+        const r = await act(api("PUT", "/api/plugins/" + encodeURIComponent(name) + "/config", { text }), "Saved").catch(() => null);
         if (r && r.reloadRequired && (await confirmDialog("Reload " + name + " to apply the new config?", "Reload"))) {
           await act(api("POST", "/api/plugins/" + encodeURIComponent(name) + "/reload", {}), "Reload requested").catch(() => {});
         }
       } }),
-      h("button", { text: "Format", onclick: () => {
+      h("button", { text: "Format JSON", onclick: () => {
         try { area.value = JSON.stringify(JSON.parse(area.value), null, 2); err.textContent = ""; } catch (e) { err.textContent = "Cannot format: " + e.message; }
       } })));
   }
+
 
   function liveStream(path, eventName, onData, statusEl) {
     let es = null;

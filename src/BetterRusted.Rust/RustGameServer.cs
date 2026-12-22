@@ -13,7 +13,7 @@ namespace BetterRusted.Rust
     /// ItemManager.FindItemDefinition, ItemManager.Create, ConsoleSystem.Run(ConsoleSystem.Option.Server, string),
     /// BaseNetworkable.serverEntities, BasePlayer.activePlayerList, ConVar.Server.hostname/level/maxplayers.
     /// </summary>
-    public sealed class RustGameServer : IGameServer
+    public sealed partial class RustGameServer : IGameServer
     {
         private static readonly Process Self = Process.GetCurrentProcess();
 

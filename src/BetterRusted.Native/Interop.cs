@@ -51,6 +51,14 @@ namespace BetterRusted.Native
             public float Y;
             public float Z;
             public uint Reserved1;
+            public long Amount;
+            public int Kind;
+            public uint Reserved2;
+            public ulong OwnerId;
+            public float AttackerX;
+            public float AttackerY;
+            public float AttackerZ;
+            public uint Reserved3;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -81,6 +89,34 @@ namespace BetterRusted.Native
             public IntPtr KvSet;
             public IntPtr KvDelete;
             public IntPtr FreeBuffer;
+            public IntPtr HookSetString;
+            public IntPtr HookSetAmount;
+            public IntPtr ConfigLoad;
+            public IntPtr PlayerGroups;
+            public IntPtr GiveItem;
+            public IntPtr CuiAdd;
+            public IntPtr CuiDestroy;
+            public IntPtr ContainerItems;
+            public IntPtr ContainerSetAmount;
+            public IntPtr ContainerAdd;
+            public IntPtr SpawnEntity;
+            public IntPtr KillEntity;
+            public IntPtr Monuments;
+            public IntPtr PlayerState;
+            public IntPtr TerrainHeight;
+            public IntPtr EntitiesInRadius;
+            public IntPtr VendingSetup;
+            public IntPtr VendingOrders;
+            public IntPtr VendingAddOrders;
+            public IntPtr Items;
+            public IntPtr ItemSetStack;
+            public IntPtr TeamShareConfigure;
+            public IntPtr TeamShareSetPlayer;
+            public IntPtr TimerStart;
+            public IntPtr TimerStop;
+            public IntPtr OnlinePlayers;
+            public IntPtr MapMarkerAdd;
+            public IntPtr MapMarkerUpdate;
         }
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
@@ -133,6 +169,66 @@ namespace BetterRusted.Native
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate void FreeBufferFn(IntPtr buffer);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int HookSetStringFn(ulong self, int field, IntPtr text, UIntPtr len);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int HookSetAmountFn(ulong self, long amount);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int StringOutFn(ulong self, IntPtr text, UIntPtr len, IntPtr outBuffer);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int IdOutFn(ulong self, ulong id, IntPtr outBuffer);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int OutFn(ulong self, IntPtr outBuffer);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int GiveItemFn(ulong self, ulong steamId, IntPtr shortname, UIntPtr len, int amount, ulong skin, int container);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int IdStringFn(ulong self, ulong id, IntPtr text, UIntPtr len);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int ContainerSetAmountFn(ulong self, ulong netId, int slot, int amount);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int ContainerAddFn(ulong self, ulong netId, IntPtr shortname, UIntPtr len, int amount);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int SpawnEntityFn(ulong self, IntPtr prefab, UIntPtr len, float x, float y, float z, float rotY, IntPtr outNetId);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int IdFn(ulong self, ulong id);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int TerrainHeightFn(ulong self, float x, float z, IntPtr outY);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate void TimerFn(IntPtr userData, ulong self, ulong timerId);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int TimerStartFn(ulong self, double seconds, int repeat, IntPtr fn, IntPtr userData, IntPtr outId);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int MapMarkerAddFn(ulong self, float x, float z, float radius, uint rgb, float alpha, IntPtr outId);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int MapMarkerUpdateFn(ulong self, ulong netId, float radius, uint rgb, float alpha);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int TeamShareConfigureFn(ulong self, uint kinds, int defaultEnabled);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int TeamShareSetPlayerFn(ulong self, ulong steamId, int enabled);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int ItemSetStackFn(ulong self, IntPtr shortname, UIntPtr len, int size);
+
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int EntitiesInRadiusFn(ulong self, float x, float y, float z, float radius, IntPtr outBuffer);
 
         /// <summary>Reads a length-delimited UTF-8 string from native memory, validating pointer and length.</summary>
         public static bool TryReadString(IntPtr data, UIntPtr len, int maxBytes, out string value)

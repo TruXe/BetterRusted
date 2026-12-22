@@ -23,12 +23,12 @@ namespace BetterRusted.Data.Repositories
         {
             var data = new BRPermissionData();
             using var conn = await _db.OpenAsync().ConfigureAwait(false);
-            using (var cmd = new MySqlCommand("SELECT name, title, rank_order, parent FROM `groups`", conn))
+            using (var cmd = new MySqlCommand("SELECT name, title, rank_order, parent, chat_prefix, chat_color FROM `groups`", conn))
             using (var r = await cmd.ExecuteReaderAsync().ConfigureAwait(false))
             {
                 while (await r.ReadAsync().ConfigureAwait(false))
                 {
-                    var g = new BRGroup(r.GetString(0), r.GetString(1), r.GetInt32(2), r.IsDBNull(3) ? null : r.GetString(3));
+                    var g = new BRGroup(r.GetString(0), r.GetString(1), r.GetInt32(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetString(4), r.GetString(5));
                     data.Groups[g.Name] = g;
                 }
             }
@@ -61,9 +61,14 @@ namespace BetterRusted.Data.Repositories
 
         /// <inheritdoc />
         public Task SaveGroupAsync(BRGroup group) => _db.ExecuteAsync(
-            "INSERT INTO `groups` (name, title, rank_order, parent, created_at, updated_at) VALUES (@n, @t, @r, @p, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3)) " +
-            "ON DUPLICATE KEY UPDATE title = @t, rank_order = @r, parent = @p, updated_at = UTC_TIMESTAMP(3)",
-            new Dictionary<string, object?> { ["n"] = group.Name, ["t"] = group.Title, ["r"] = group.Rank, ["p"] = group.Parent });
+            "INSERT INTO `groups` (name, title, rank_order, parent, chat_prefix, chat_color, created_at, updated_at) " +
+            "VALUES (@n, @t, @r, @p, @cp, @cc, UTC_TIMESTAMP(3), UTC_TIMESTAMP(3)) " +
+            "ON DUPLICATE KEY UPDATE title = @t, rank_order = @r, parent = @p, chat_prefix = @cp, chat_color = @cc, updated_at = UTC_TIMESTAMP(3)",
+            new Dictionary<string, object?>
+            {
+                ["n"] = group.Name, ["t"] = group.Title, ["r"] = group.Rank, ["p"] = group.Parent,
+                ["cp"] = group.ChatPrefix, ["cc"] = group.ChatColor
+            });
 
         /// <inheritdoc />
         public Task DeleteGroupAsync(string group) =>

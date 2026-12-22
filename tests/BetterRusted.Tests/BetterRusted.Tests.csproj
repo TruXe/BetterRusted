@@ -13,6 +13,7 @@
     <ProjectReference Include="..\..\src\BetterRusted.Data\BetterRusted.Data.csproj" />
     <ProjectReference Include="..\..\src\BetterRusted.Admin\BetterRusted.Admin.csproj" />
     <ProjectReference Include="..\..\src\BetterRusted.Native\BetterRusted.Native.csproj" />
+    <ProjectReference Include="..\..\src\BetterRusted.Testing\BetterRusted.Testing.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.13.0" />

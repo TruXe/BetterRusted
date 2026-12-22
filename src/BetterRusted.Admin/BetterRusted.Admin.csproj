@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <RootNamespace>BetterRusted.Admin</RootNamespace>
   </PropertyGroup>
@@ -12,5 +12,6 @@
   <ItemGroup>
     <InternalsVisibleTo Include="BetterRusted.Tests" />
     <InternalsVisibleTo Include="BetterRusted.Bootstrap" />
+    <InternalsVisibleTo Include="BetterRusted.Host" />
   </ItemGroup>
 </Project>

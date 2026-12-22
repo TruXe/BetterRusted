@@ -50,7 +50,41 @@ namespace BetterRusted.Admin.Api
                 profile["permissions"] = BRServices.Permissions.PlayerPermissions(steamId);
                 profile["activeBan"] = SanctionJson(BRServices.Bans.Find(steamId));
                 profile["activeMute"] = SanctionJson(BRServices.Mutes.Find(steamId));
+                profile["authLevel"] = null;
+                if (BRServices.World != null)
+                {
+                    try
+                    {
+                        profile["authLevel"] = await AdminServices.Game(() => BRServices.World!.GetAuthLevel(steamId)).ConfigureAwait(false);
+                    }
+                    catch (ApiException)
+                    {
+                        // Game busy or detached: the profile is still useful without the vanilla auth level.
+                    }
+                }
                 return profile;
+            });
+
+            // Vanilla Rust auth level (users.cfg): 2 owner ("ownerid"), 1 moderator ("moderatorid"), 0 none. Owner role only,
+            // because auth level 2 grants every in-game admin command.
+            router.Mutate("POST", "/api/players/{id}/authlevel", BRAdminRole.Owner, "player.authlevel", async ctx =>
+            {
+                var steamId = ctx.SteamIdRoute();
+                var level = ctx.Body().GetInt("level", -1);
+                if (level < 0 || level > 2)
+                {
+                    throw ApiException.BadRequest("level must be 0 (none), 1 (moderator) or 2 (owner)");
+                }
+                var name = ctx.OptionalString("name", 64, "unnamed");
+                var world = BRServices.World ?? throw new ApiException(503, "game_unavailable", "No game is attached");
+                await AdminServices.Game(() =>
+                {
+                    world.SetAuthLevel(steamId, name, level);
+                    return true;
+                }).ConfigureAwait(false);
+                ctx.AuditTarget = steamId.ToString(CultureInfo.InvariantCulture);
+                ctx.AuditPayload = new JsonObject { ["level"] = level, ["name"] = name };
+                return null;
             });
 
             router.Mutate("POST", "/api/players/{id}/kick", BRAdminRole.Moderator, "player.kick", async ctx =>
