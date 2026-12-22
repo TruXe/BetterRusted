@@ -7,7 +7,8 @@ set -euo pipefail
 
 readonly RUST_APP_ID=258550
 readonly STEAMCMD_URL="https://steamcdn-a.akamaihd.net/client/installer/steamcmd_linux.tar.gz"
-readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR
 
 SERVER_DIR="$PWD/rustserver"
 STEAMCMD_DIR="${HOME:-$PWD}/steamcmd"

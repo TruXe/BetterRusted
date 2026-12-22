@@ -22,7 +22,7 @@ std::string Clock(int64_t seconds) {
     if (seconds < 0) {
         seconds = 0;
     }
-    char buf[16];
+    char buf[48];  // fits any int64 minute count; GCC checks this at -Wformat-truncation
     std::snprintf(buf, sizeof(buf), "%lld:%02lld", static_cast<long long>(seconds / 60), static_cast<long long>(seconds % 60));
     return buf;
 }
